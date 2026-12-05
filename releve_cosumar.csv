@@ -1,0 +1,29 @@
+fichier,page,indicateur,valeur,num,unite,periode,perimetre,methode,lecture,confiance,contexte
+RFA 2021 (relevé),38-39,Eau,−90 %,-90,%,2005→2021,betterave,0,Relevé (lecture IA),0.9,"Consommation d’eau, process betterave"
+RFA 2021 (relevé),38-39,Énergie,−30 %,-30,%,2005→2021,betterave,0,Relevé (lecture IA),0.9,"Consommation énergétique, process betterave"
+RFA 2021 (relevé),38-39,CO₂,−38 %,-38,%,2016→2021,,0,Relevé (lecture IA),0.9,Empreinte carbone
+RFA 2022 (relevé),46-47,Eau,−90 %,-90,%,2005→2022,betterave,0,Relevé (lecture IA),0.9,"Consommation d’eau, process betterave"
+RFA 2022 (relevé),46-47,Énergie,"−39,4 %",-39.4,%,2005→2022,betterave,0,Relevé (lecture IA),0.9,"Consommation énergétique, process betterave"
+RFA 2022 (relevé),46-47,CO₂,−46 %,-46,%,2016→2022,,0,Relevé (lecture IA),0.9,Émissions de GES
+RFA 2022 (relevé),4-5,CO₂,"−17,2 %",-17.2,%,2022 vs 2021,groupe,0,Relevé (lecture IA),0.9,Empreinte carbone du Groupe
+RFA 2022 (relevé),46-47,Accidents,−15 %,-15,%,2022,,0,Relevé (lecture IA),0.9,Taux de fréquence des accidents
+RFA 2022 (relevé),46-47,Accidents,−62 %,-62,%,2022,,0,Relevé (lecture IA),0.9,Taux de gravité des accidents
+RFA 2023 (relevé),64-65,Eau,−73 %,-73,%,10 ans,betterave,0,Relevé (lecture IA),0.9,"Eau industrielle, sucreries de betterave"
+RFA 2023 (relevé),64-65,Eau,−50 %,-50,%,10 ans,raffinerie,0,Relevé (lecture IA),0.9,"Eau industrielle, raffinerie de Casablanca"
+RFA 2023 (relevé),46-47,Énergie,−27 %,-27,%,10 ans,betterave,0,Relevé (lecture IA),0.9,"Consommation d’énergie, process betterave"
+RFA 2023 (relevé),78-79,Énergie,−18 %,-18,%,10 ans,betterave,0,Relevé (lecture IA),0.9,Énergie par tonne de betterave traitée
+RFA 2023 (relevé),30-31,CO₂,−46 %,-46,%,2016→2023,,0,Relevé (lecture IA),0.9,Empreinte carbone
+RFA 2023 (relevé),82-83,CO₂,"417,632 kgCO2e/t",417.632,kgCO2e/t,2021,groupe,1,Relevé (lecture IA),0.9,Intensité carbone (ISO 14064-1)
+RFA 2023 (relevé),82-83,CO₂,"345,994 kgCO2e/t",345.994,kgCO2e/t,2022,groupe,1,Relevé (lecture IA),0.9,Intensité carbone (ISO 14064-1)
+RFA 2023 (relevé),82-83,CO₂,"345,096 kgCO2e/t",345.096,kgCO2e/t,2023,groupe,1,Relevé (lecture IA),0.9,Intensité carbone (ISO 14064-1)
+RFA 2023 (relevé),82-83,CO₂,637 kgCO2e/t,637,kgCO2e/t,2016,groupe,1,Relevé (lecture IA),0.9,Intensité carbone de référence
+RFA 2023 (relevé),48-49,Accidents,−50 %,-50,%,2023,,0,Relevé (lecture IA),0.9,Taux de fréquence des accidents
+RFA 2024 (relevé),8-9,Eau,"−59,7 %",-59.7,%,11 ans,raffinerie,0,Relevé (lecture IA),0.9,"Eau industrielle, raffinerie de Casablanca"
+RFA 2024 (relevé),80-81,Eau,"0,56 m3/t",0.56,m3/t,2024,raffinerie,0,Relevé (lecture IA),0.9,"Eau par tonne de sucre (0,58 en 2023)"
+RFA 2024 (relevé),62-63,Eau,"−23,5 %",-23.5,%,,betterave,0,Relevé (lecture IA),0.9,"Consommation d’eau, sucreries de betterave (période non précisée)"
+RFA 2024 (relevé),80-81,Énergie,"−20,3 %",-20.3,%,2020→2024,,0,Relevé (lecture IA),0.9,Consommation de combustibles
+RFA 2024 (relevé),8-9,CO₂,−50 %,-50,%,2016→2024,,0,Relevé (lecture IA),0.9,Émissions de CO2
+RFA 2024 (relevé),54-55,Accidents,"0,24 %",0.24,%,2024,,0,Relevé (lecture IA),0.9,Taux de fréquence des accidents
+RFA 2024 (relevé),54-55,Accidents,"0,33 %",0.33,%,2023,,0,Relevé (lecture IA),0.9,"Taux de fréquence 2023, cité dans le rapport 2024"
+RFA 2024 (relevé),54-55,Accidents,65 jours,65,jours,2024,,0,Relevé (lecture IA),0.9,Jours d’arrêt suite aux accidents
+RFA 2024 (relevé),54-55,Accidents,330 jours,330,jours,2023,,0,Relevé (lecture IA),0.9,"Jours d’arrêt 2023, cités dans le rapport 2024"

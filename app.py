@@ -1,6 +1,6 @@
 """Audit intelligent de la durabilité : extraire, vérifier, classer, tracer.
 Lancement : streamlit run app.py"""
-import bisect, hashlib, io, json, os, re, time
+import bisect, hashlib, io, json, os, re, time, unicodedata
 from datetime import datetime
 from pathlib import Path
 import pandas as pd
@@ -98,38 +98,135 @@ def extraire_page(nom, p, texte):
                         lecture="Règle", confiance=max(.1, min(.95, conf)), contexte=t[max(0, m.start() - 110): m.end() + 110], verifie=False))
     return out
 
-def ia_page(nom, p, texte, cle, modele):
-    import anthropic
-    msg = anthropic.Anthropic(api_key=cle).messages.create(model=modele, max_tokens=900, messages=[{"role": "user", "content":
-        "Extrais les chiffres de durabilité (eau, énergie, CO₂, accidents du travail) de cette page. Réponds uniquement par un "
-        'tableau JSON : [{"indicateur":"Eau|Énergie|CO₂|Accidents","valeur":nombre,"unite":"%|m3/t|...","periode":"...","contexte":"phrase courte"}].\n\n' + texte[:6000]}])
+MODES = {"IA ciblée, citations vérifiées (recommandé)": "ia", "Règles seules (gratuit)": "regles", "Règles + IA en secours": "mixte"}
+SYS = ("Tu aides un auditeur de durabilité. Extrais d'une page de rapport UNIQUEMENT les chiffres relatifs à : Eau (consommation d'eau), "
+       "Énergie (consommation d'énergie), CO₂ (émissions de GES, empreinte carbone, intensité carbone), Accidents (taux de fréquence, taux de gravité, "
+       "nombre d'accidents, jours d'arrêt). Ignore tout le reste (finance, formation, effectifs, gouvernance, agriculteurs, production). "
+       "N'invente rien et ne calcule rien. Réponds uniquement par un tableau JSON, [] s'il n'y a rien : "
+       '[{"indicateur":"Eau|Énergie|CO₂|Accidents","valeur":nombre (négatif pour une baisse),"unite":"%|m3/t|kgCO2e/t|jours",'
+       '"periode":"ex. 2016→2022, 10 ans, 2024","perimetre":"ex. raffinerie, sucreries de betterave, Groupe",'
+       '"citation":"copie EXACTE du texte de la page (200 caractères max) qui contient le chiffre"}]')
+norm = lambda x: re.sub(r"[^a-z0-9]+", "", unicodedata.normalize("NFKD", str(x).lower()).encode("ascii", "ignore").decode())
+
+def cle_defaut():
     try:
-        data = json.loads(re.search(r"\[.*\]", msg.content[0].text, re.S).group(0))
+        return os.getenv("ANTHROPIC_API_KEY") or st.secrets.get("ANTHROPIC_API_KEY", "")
+    except Exception:
+        return ""
+
+def ia_appel(texte, cle, modele):  # seul point d'accès réseau (facile à simuler dans les tests)
+    import anthropic
+    r = anthropic.Anthropic(api_key=cle).messages.create(model=modele, max_tokens=1500, system=SYS, messages=[{"role": "user", "content": texte[:9000]}])
+    return r.content[0].text
+
+def ia_page(nom, p, texte, cle, modele):
+    """Lecture par IA d'une page. Un chiffre n'est gardé que si sa citation figure dans la page ET contient le nombre."""
+    s, k = st.session_state, H(modele + texte)
+    if k not in s.cache_ia:  # une page déjà lue n'est jamais refacturée
+        try:
+            s.cache_ia[k] = ia_appel(texte, cle, modele)
+        except Exception as e:
+            s.erreurs_ia.append(str(e)[:150]); return []
+    try:
+        data = json.loads(re.search(r"\[.*\]", s.cache_ia[k], re.S).group(0))
     except Exception:
         return []
-    return [dict(fichier=nom, page=p, indicateur=d.get("indicateur", ""), valeur=f'{d.get("valeur")} {d.get("unite", "")}',
-                 num=float(d.get("valeur", 0) or 0), unite=str(d.get("unite", "")), periode=str(d.get("periode", "")), perimetre="",
-                 methode=False, lecture="IA", confiance=.6, contexte=str(d.get("contexte", "")), verifie=False)
-            for d in data if d.get("indicateur") in IND]
+    ref, out = norm(texte), []
+    for d in data:
+        c = str(d.get("citation", ""))
+        try:
+            num = float(str(d.get("valeur")).replace("−", "-").replace(",", ".").replace(" ", ""))
+        except ValueError:
+            s.rejets_ia += 1; continue
+        nombres = {round(float(x.replace(",", ".")), 3) for x in re.findall(r"\d+(?:[.,]\d+)?", c)}
+        if d.get("indicateur") not in IND or len(norm(c)) < 20 or norm(c) not in ref or round(abs(num), 3) not in nombres:
+            s.rejets_ia += 1; continue
+        u = str(d.get("unite", "")).replace(" ", "")
+        out.append(dict(fichier=nom, page=p, indicateur=d["indicateur"], valeur=f"{d.get('valeur')} {u}".strip(), num=num, unite=u,
+                        periode=str(d.get("periode", "")), perimetre="+".join(x for x in PERIM if x in (c + str(d.get("perimetre", ""))).lower()),
+                        methode=bool(re.search(r"iso|ghg|méthod|calcul|norme|facteur", c, re.I)), lecture="IA (citation vérifiée)",
+                        confiance=.9, contexte=c, verifie=False))
+    return out
+
+def tables_md(tables):
+    return "\n".join(" | ".join((c or "").replace("\n", " ") for c in row) for tb in tables for row in tb)
+
+def extraire_tableaux(nom, p, tables):
+    """Lecture déterministe des tableaux : ligne = indicateur, colonnes = années."""
+    out, an = [], r"\s*20\d{2}\s*"
+    for tb in tables:
+        head = next((r for r in tb if sum(bool(re.fullmatch(an, c or "")) for c in r) >= 2), None)
+        if head is None:
+            continue
+        for r in tb:
+            lab = next((c for c in r if c and c.strip()), "")
+            ind = next((k for k, kw in CIBLE.items() if re.search(kw, lab, re.I)), None)
+            if r is head or not ind:
+                continue
+            u = (re.search(r"\(([^)]+)\)", lab) or re.search(r"\ben ([\w/³%]+)", lab) or [None, ""])[1].replace(" ", "")
+            for c, h in zip(r, head):
+                if re.fullmatch(an, h or "") and c and re.fullmatch(r"\s*[−\-–+]?\d[\d\s]*(?:[.,]\d+)?\s*", c):
+                    num = float(re.sub(r"\s", "", c).replace(",", ".").replace("−", "-").replace("–", "-"))
+                    out.append(dict(fichier=nom, page=p, indicateur=ind, valeur=f"{c.strip()} {u}".strip(), num=num, unite=u, periode=h.strip(),
+                                    perimetre="+".join(x for x in PERIM if x in lab.lower()), methode=False, lecture="Tableau", confiance=.9,
+                                    contexte=lab.replace("\n", " "), verifie=False))
+    return out
+
+def cibles(pages, n):
+    """Pages à envoyer à l'IA : celles qui contiennent les expressions des 4 indicateurs (les plus riches d'abord)."""
+    sc = []
+    for i, (p, txt, tb) in enumerate(pages):
+        k = sum(len(re.findall(kw, txt, re.I)) for kw in CIBLE.values())
+        if k:
+            sc.append((k + (3 if tb else 0), i))
+    return [pages[i] for _, i in sorted(sorted(sc, reverse=True)[:n], key=lambda x: x[1])]
 
 @st.cache_data(show_spinner=False)
 def pages_pdf(sha, _data, debut, fin):
     with pdfplumber.open(io.BytesIO(_data)) as pdf:
-        n = len(pdf.pages)
-        return [(i, pdf.pages[i - 1].extract_text() or "") for i in range(max(1, debut), (min(n, fin) if fin else n) + 1)]
+        n, out = len(pdf.pages), []
+        for i in range(max(1, debut), (min(n, fin) if fin else n) + 1):
+            pg = pdf.pages[i - 1]
+            try:
+                tb = pg.extract_tables()
+            except Exception:
+                tb = []
+            out.append((i, pg.extract_text() or "", tb))
+        return out
+
+def charger_releve():
+    s, f = st.session_state, Path(__file__).with_name("releve_cosumar.csv")
+    if not f.exists() or any(r["lecture"].startswith("Relevé") for r in s.records):
+        return
+    for r in pd.read_csv(f).fillna("").to_dict("records"):
+        r.update(page=str(r["page"]), verifie=False, methode=bool(r["methode"]))
+        s.records.append(r)
+    for i, r in enumerate(s.records, 1):
+        r["id"] = i
 
 def lancer(opts, barre):
-    s, recs, t0, ia = st.session_state, [], time.time(), 0
+    s, t0, mode = st.session_state, time.time(), opts["mode"]
+    if not s.files:
+        return
+    if mode != "regles" and not opts["cle"]:
+        mode = "regles"  # pas de clé : règles seules
+    recs = [r for r in s.records if r["lecture"].startswith("Relevé")]
+    s.rejets_ia, s.erreurs_ia = 0, []
     for i, (nom, f) in enumerate(s.files.items(), 1):
-        pages = pages_pdf(f["sha"], f["data"], opts["debut"], opts["fin"]) if f["kind"] == "PDF" else [("texte", f["data"].decode("utf-8", "ignore"))]
-        for p, txt in pages:
-            r = extraire_page(nom, p, txt)
-            if not r and opts["ia"] and ia < opts["max_ia"] and any(re.search(k, txt, re.I) for k in CIBLE.values()):
-                r, ia = ia_page(nom, p, txt, opts["cle"], opts["modele"]), ia + 1
-            recs += r
+        pages = pages_pdf(f["sha"], f["data"], opts["debut"], opts["fin"]) if f["kind"] == "PDF" else [("texte", f["data"].decode("utf-8", "ignore"), [])]
+        if mode == "ia":
+            for p, txt, tb in cibles(pages, opts["max_ia"]):
+                recs += ia_page(nom, p, txt + "\n" + tables_md(tb), opts["cle"], opts["modele"])
+        else:
+            n_ia = 0
+            for p, txt, tb in pages:
+                r = extraire_page(nom, p, txt) + extraire_tableaux(nom, p, tb)
+                if not r and mode == "mixte" and n_ia < opts["max_ia"] and any(re.search(k, txt, re.I) for k in CIBLE.values()):
+                    r, n_ia = ia_page(nom, p, txt + "\n" + tables_md(tb), opts["cle"], opts["modele"]), n_ia + 1
+                recs += r
         barre.progress(i / len(s.files))
     for i, r in enumerate(recs, 1):
-        r["id"] = i
+        r["id"], r["page"] = i, str(r["page"])
     s.records, s.t_extract = recs, time.time() - t0
 
 # ---------- contrôles et alertes ----------
@@ -179,6 +276,8 @@ def entete(A):
 def onglet_depot():
     s = st.session_state
     st.subheader("Déposer les rapports")
+    if st.button("Charger le relevé de référence (lecture IA, à vérifier)"):
+        charger_releve(); st.rerun()
     up = st.file_uploader("PDF, TXT ou CSV", type=["pdf", "txt", "csv"], accept_multiple_files=True, key=f"up{s.up_key}")
     if up:
         for f in up:
@@ -196,15 +295,19 @@ def onglet_depot():
         a.write(f"📄 **{nom}** · {f['kind']} · {len(f['data']) / 1e6:.1f} Mo")
         if b.button("Supprimer", key="del" + nom):
             del s.files[nom]; s.records = [r for r in s.records if r["fichier"] != nom]; st.rerun()
-    if not s.files:
+    if not s.files and not s.records:
         st.info("Aucun fichier. Importez ou collez un document pour commencer."); return
     if pdfplumber is None:
         st.error("pdfplumber n’est pas installé : pip install pdfplumber"); return
     c1, c2 = st.columns(2)
     debut, fin = c1.number_input("Première page (PDF)", 1, 9999, 1), c2.number_input("Dernière page (0 = toutes)", 0, 9999, 0)
-    if st.button("Extraire les chiffres", type="primary"):
+    if s.mode != "regles" and not s.cle:
+        st.warning("Aucune clé API : l’extraction se fera par règles seules. Ajoutez une clé dans la barre latérale pour la méthode IA.")
+    if s.rejets_ia or s.erreurs_ia:
+        st.caption(f"IA : {s.rejets_ia} lecture(s) rejetée(s) (citation introuvable ou nombre absent de la citation). " + (f"Erreurs : {s.erreurs_ia[:2]}" if s.erreurs_ia else ""))
+    if s.files and st.button("Extraire les chiffres", type="primary"):
         barre = st.progress(0.0, "Extraction en cours…")
-        lancer(dict(debut=int(debut), fin=int(fin), ia=s.ia, cle=s.cle, modele=s.modele, max_ia=s.max_ia), barre)
+        lancer(dict(debut=int(debut), fin=int(fin), mode=s.mode, cle=s.cle, modele=s.modele, max_ia=s.max_ia), barre)
         barre.empty(); st.rerun()
     df = df_records()
     if len(df):
@@ -300,15 +403,15 @@ def onglet_trace():
 def main():
     st.set_page_config(page_title="Audit intelligent de la durabilité", page_icon="🌿", layout="wide")
     s = st.session_state
-    for k, v in dict(files={}, records=[], decisions={}, recalculs=[], t_extract=None, up_key=0).items():
+    for k, v in dict(files={}, records=[], decisions={}, recalculs=[], t_extract=None, up_key=0, cache_ia={}, erreurs_ia=[], rejets_ia=0).items():
         s.setdefault(k, v)
     with st.sidebar:
         st.header("Réglages")
         s.manuel = st.number_input("Temps manuel estimé (min)", 1, 2000, 240)
-        s.ia = st.checkbox("Relecture IA en secours (optionnel)")
-        s.cle = st.text_input("Clé API Anthropic", os.getenv("ANTHROPIC_API_KEY", ""), type="password")
+        s.mode = MODES[st.radio("Méthode d’extraction", list(MODES))]
+        s.cle = st.text_input("Clé API Anthropic", cle_defaut(), type="password")
         s.modele = st.text_input("Modèle", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5"))
-        s.max_ia = st.slider("Pages IA maximum", 0, 40, 10)
+        s.max_ia = st.slider("Pages envoyées à l’IA (par fichier)", 1, 60, 25)
         s.seuil = st.slider("Seuil de confiance (chiffres affichés)", 0.0, 0.95, 0.7, 0.05)
         st.caption("L’outil prépare et cible l’audit : la décision finale revient à l’auditeur.")
     st.title("Audit intelligent de la durabilité")
