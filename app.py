@@ -1,0 +1,308 @@
+"""Audit intelligent de la durabilité : extraire, vérifier, classer, tracer.
+Lancement : streamlit run app.py"""
+import bisect, hashlib, io, json, os, re, time
+from datetime import datetime
+from pathlib import Path
+import pandas as pd
+import streamlit as st
+
+try:
+    import pdfplumber
+except ImportError:
+    pdfplumber = None
+
+LEDGER = Path("registre_empreintes.json")
+IND = {  # indicateur : (code GRI, mots-clés)
+    "Eau": ("GRI 303-5", r"\beau\b|m3/t|m³/t"),
+    "Énergie": ("GRI 302-1", r"énergi|energi|kwh|gwh|combustible"),
+    "CO₂": ("GRI 305-1/305-2", r"co2|co₂|gaz à effet de serre|\bges\b|carbone"),
+    "Accidents": ("GRI 403-9", r"accident|fréquence|gravité|jours d.arrêt"),
+}
+VAL = re.compile(r"(?<![\w.,])([−\-–+]?\s?\d{1,3}(?:[ \u202f\u00a0]\d{3})*(?:[.,]\d+)?)\s?(%|kg ?CO2e/t|m3/t|m³/t|kWh/t|GWh|MWh|tCO2e|jours?)", re.I)
+PERIM = ["raffinerie", "betterave", "canne", "groupe", "sucrerie", "zaio", "sunabel", "suta", "surac", "doukkala"]
+ST = {"ok": ("🟢", "Concordant"), "warn": ("🟠", "À justifier"), "ko": ("🔴", "Contradiction"), "na": ("⚪", "Non vérifiable")}
+H = lambda s: hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+# ---------- traçabilité : empreintes chaînées ----------
+def lire_registre():
+    return json.loads(LEDGER.read_text("utf-8")) if LEDGER.exists() else []
+
+def enregistrer(nom, sha):
+    r = lire_registre()
+    if any(e["nom"] == nom for e in r):
+        return  # déjà connu : un écart d'empreinte sera signalé « modifié »
+    prev = r[-1]["chaine"] if r else "origine"
+    r.append({"nom": nom, "sha": sha, "date": datetime.now().isoformat(timespec="seconds"),
+              "prev": prev, "chaine": H(prev + nom + sha)})
+    LEDGER.write_text(json.dumps(r, ensure_ascii=False, indent=1), "utf-8")
+
+def anomalies_registre():
+    prev, out = "origine", []
+    for i, e in enumerate(lire_registre(), 1):
+        if e["prev"] != prev or e["chaine"] != H(prev + e["nom"] + e["sha"]):
+            out.append(f"Maillon {i} ({e['nom']}) : chaîne rompue")
+        prev = e["chaine"]
+    return out
+
+# ---------- extraction ----------
+def periode(c):
+    for pat, fmt in [(r"(20\d{2})\s*(?:à|et|→|->|-|–)\s*(20\d{2})", "{0}→{1}"), (r"depuis\s+(20\d{2})", "depuis {0}"),
+                     (r"(\d{1,2})\s+ans", "{0} ans"), (r"\b(20\d{2})\b", "{0}")]:
+        m = re.search(pat, c, re.I)
+        if m:
+            return fmt.format(*m.groups())
+    return ""
+
+def extraire_page(nom, p, texte):
+    t, out, vus = re.sub(r"\s+", " ", texte), [], set()
+    cuts = [0] + [x.end() for x in re.finditer(r"[.;!?]\s|\s•\s", t)] + [len(t)]
+    for m in VAL.finditer(t):
+        i = bisect.bisect_right(cuts, m.start())
+        sa, sb = max(cuts[i - 1], m.start() - 220), min(cuts[i], m.end() + 220)  # phrase du chiffre
+        best = None
+        for a, b in ((sa, sb), (max(0, m.start() - 150), min(len(t), m.end() + 150))):  # phrase d'abord, puis fenêtre
+            for k, (_, kw) in IND.items():
+                for mm in re.finditer(kw, t[a:b], re.I):
+                    d = abs(mm.start() + a - m.start())
+                    if best is None or d < best[0]:
+                        best = (d, k)
+            if best:
+                break
+        if not best:
+            continue
+        raw = re.sub(r"[ \u202f\u00a0]", "", m.group(1)).replace(",", ".").replace("−", "-").replace("–", "-")
+        try:
+            num = float(raw)
+        except ValueError:
+            continue
+        u = m.group(2).replace(" ", "")
+        if (nom, p, best[1], num, u) in vus:
+            continue
+        vus.add((nom, p, best[1], num, u))
+        near = t[sa:sb]
+        per = periode(near)
+        peri = "+".join(x for x in PERIM if x in near.lower())
+        conf = min(.95, .6 + (.15 if per else 0) + (.1 if best[0] < 80 else 0) + (.1 if u != "%" else 0))
+        out.append(dict(fichier=nom, page=p, indicateur=best[1], valeur=m.group(1).strip() + " " + u, num=num, unite=u,
+                        periode=per, perimetre=peri, methode=bool(re.search(r"iso|ghg|méthod|calcul|norme|facteur", near, re.I)),
+                        lecture="Règle", confiance=conf, contexte=t[max(0, m.start() - 110): m.end() + 110], verifie=False))
+    return out
+
+def ia_page(nom, p, texte, cle, modele):
+    import anthropic
+    msg = anthropic.Anthropic(api_key=cle).messages.create(model=modele, max_tokens=900, messages=[{"role": "user", "content":
+        "Extrais les chiffres de durabilité (eau, énergie, CO₂, accidents du travail) de cette page. Réponds uniquement par un "
+        'tableau JSON : [{"indicateur":"Eau|Énergie|CO₂|Accidents","valeur":nombre,"unite":"%|m3/t|...","periode":"...","contexte":"phrase courte"}].\n\n' + texte[:6000]}])
+    try:
+        data = json.loads(re.search(r"\[.*\]", msg.content[0].text, re.S).group(0))
+    except Exception:
+        return []
+    return [dict(fichier=nom, page=p, indicateur=d.get("indicateur", ""), valeur=f'{d.get("valeur")} {d.get("unite", "")}',
+                 num=float(d.get("valeur", 0) or 0), unite=str(d.get("unite", "")), periode=str(d.get("periode", "")), perimetre="",
+                 methode=False, lecture="IA", confiance=.6, contexte=str(d.get("contexte", "")), verifie=False)
+            for d in data if d.get("indicateur") in IND]
+
+@st.cache_data(show_spinner=False)
+def pages_pdf(sha, _data, debut, fin):
+    with pdfplumber.open(io.BytesIO(_data)) as pdf:
+        n = len(pdf.pages)
+        return [(i, pdf.pages[i - 1].extract_text() or "") for i in range(max(1, debut), (min(n, fin) if fin else n) + 1)]
+
+def lancer(opts, barre):
+    s, recs, t0, ia = st.session_state, [], time.time(), 0
+    for i, (nom, f) in enumerate(s.files.items(), 1):
+        pages = pages_pdf(f["sha"], f["data"], opts["debut"], opts["fin"]) if f["kind"] == "PDF" else [("texte", f["data"].decode("utf-8", "ignore"))]
+        for p, txt in pages:
+            r = extraire_page(nom, p, txt)
+            if not r and opts["ia"] and ia < opts["max_ia"] and any(re.search(k, txt, re.I) for _, k in IND.values()):
+                r, ia = ia_page(nom, p, txt, opts["cle"], opts["modele"]), ia + 1
+            recs += r
+        barre.progress(i / len(s.files))
+    for i, r in enumerate(recs, 1):
+        r["id"] = i
+    s.records, s.t_extract = recs, time.time() - t0
+
+# ---------- contrôles et alertes ----------
+def alertes(df):
+    A = []
+    for ind, (code, _) in IND.items():
+        g = df[df.indicateur == ind] if len(df) else df
+        if not len(g):
+            A.append(("na", ind, "Aucun chiffre trouvé", "Non publié, ou non extrait : à vérifier dans les pages sources.")); continue
+        comp = False
+        for (u, per, pe), x in g[g.periode != ""].groupby(["unite", "periode", "perimetre"]):
+            vals = sorted(set(x.num.round(2)))
+            src = " ; ".join(f"{r.valeur} ({r.fichier}, p. {r.page})" for r in x.itertuples())
+            if len(vals) > 1:
+                comp = True
+                A.append(("ko", ind, f"Valeurs différentes pour la même période ({per})", f"Même indicateur, unité et périmètre apparent : {src}."))
+            elif x.fichier.nunique() > 1:
+                comp = True
+                A.append(("ok", ind, f"Valeur concordante ({per})", f"Reprise à l’identique : {src}."))
+        inc = g[(g.periode == "") | (g.perimetre == "") | (~g.methode)]
+        if len(inc):
+            A.append(("warn", ind, f"{len(inc)} chiffre(s) sur {len(g)} à compléter", "Période, périmètre ou méthode non repérés près du chiffre (complétude GRI)."))
+        if not comp and not any(r["ind"] == ind for r in st.session_state.recalculs):
+            A.append(("na", ind, "Aucune comparaison possible", "Pas de second chiffre comparable : demander la donnée ou faire un recalcul."))
+    for r in st.session_state.recalculs:
+        A.append((r["s"], r["ind"], "Recalcul : " + r["texte"], "Saisi par l’auditeur."))
+    return sorted(A, key=lambda a: ["ko", "warn", "na", "ok"].index(a[0]))
+
+def df_records():
+    return pd.DataFrame(st.session_state.records) if st.session_state.records else pd.DataFrame(
+        columns=["id", "fichier", "page", "indicateur", "valeur", "num", "unite", "periode", "perimetre", "methode", "lecture", "confiance", "contexte", "verifie"])
+
+# ---------- interface ----------
+def entete(A):
+    s, df = st.session_state, df_records()
+    rouges = [a for a in A if a[0] == "ko"]
+    conf = sum(1 for a in rouges if s.decisions.get(a[1] + a[2]) == "confirmée")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Rapidité", f"{s.t_extract:.1f} s" if s.t_extract is not None else "–", f"contre {s.manuel} min en relecture manuelle (estimation)", delta_color="off")
+    c2.metric("Fiabilité (chiffres rattachés à une page source)", f"{int(100 * df.page.notna().mean())} %" if len(df) else "–", f"{int(df.verifie.sum()) if len(df) else 0}/{len(df)} chiffres vérifiés par l’auditeur", delta_color="off")
+    c3.metric("Ciblage", f"{conf} / {len(rouges)}" if rouges else "–", "alertes rouges confirmées", delta_color="off")
+
+def onglet_depot():
+    s = st.session_state
+    st.subheader("Déposer les rapports")
+    up = st.file_uploader("PDF, TXT ou CSV", type=["pdf", "txt", "csv"], accept_multiple_files=True, key=f"up{s.up_key}")
+    if up:
+        for f in up:
+            data = f.getvalue()
+            s.files[f.name] = {"data": data, "sha": hashlib.sha256(data).hexdigest(), "kind": "PDF" if f.name.lower().endswith(".pdf") else "Texte"}
+            enregistrer(f.name, s.files[f.name]["sha"])
+        s.up_key += 1; st.rerun()
+    with st.expander("Coller un texte (communiqué, article…)"):
+        n, t = st.text_input("Nom du document"), st.text_area("Texte")
+        if st.button("Ajouter le texte") and t.strip():
+            nom = n.strip() or "Texte collé"
+            s.files[nom] = {"data": t.encode("utf-8"), "sha": H(t), "kind": "Texte"}; enregistrer(nom, H(t)); st.rerun()
+    for nom, f in list(s.files.items()):
+        a, b = st.columns([6, 1])
+        a.write(f"📄 **{nom}** · {f['kind']} · {len(f['data']) / 1e6:.1f} Mo")
+        if b.button("Supprimer", key="del" + nom):
+            del s.files[nom]; s.records = [r for r in s.records if r["fichier"] != nom]; st.rerun()
+    if not s.files:
+        st.info("Aucun fichier. Importez ou collez un document pour commencer."); return
+    if pdfplumber is None:
+        st.error("pdfplumber n’est pas installé : pip install pdfplumber"); return
+    c1, c2 = st.columns(2)
+    debut, fin = c1.number_input("Première page (PDF)", 1, 9999, 1), c2.number_input("Dernière page (0 = toutes)", 0, 9999, 0)
+    if st.button("Extraire les chiffres", type="primary"):
+        barre = st.progress(0.0, "Extraction en cours…")
+        lancer(dict(debut=int(debut), fin=int(fin), ia=s.ia, cle=s.cle, modele=s.modele, max_ia=s.max_ia), barre)
+        barre.empty(); st.rerun()
+    df = df_records()
+    if len(df):
+        st.caption("Cochez « Vérifié » après avoir contrôlé la page source. Les lectures peu sûres sont à relire en premier.")
+        ed = st.data_editor(df[["verifie", "indicateur", "valeur", "periode", "fichier", "page", "lecture", "confiance", "contexte"]],
+                            column_config={"verifie": st.column_config.CheckboxColumn("Vérifié"), "confiance": st.column_config.ProgressColumn("Confiance", min_value=0, max_value=1)},
+                            disabled=["indicateur", "valeur", "periode", "fichier", "page", "lecture", "confiance", "contexte"], hide_index=True, width="stretch", key="ed")
+        for i, v in ed.verifie.items():
+            s.records[i]["verifie"] = bool(v)
+    reference()
+
+def comparer(r, df):
+    """Part des valeurs de référence (relevées à la main) retrouvées par l'extraction, par année de rapport."""
+    r = r[r.fichier.astype(str).str.match(r"20\d\d")].copy()
+    an = lambda n: (re.search(r"20\d\d", n) or [""])[0]
+    df = df.assign(an=df.fichier.map(an))
+    r["trouve"] = [bool(((df.an == str(a)) & (df.num.abs().round(3) == round(abs(float(v)), 3))).any()) for a, v in zip(r.fichier, r.valeur)]
+    return r
+
+def reference():
+    with st.expander("Tester l’extraction : comparer à une référence"):
+        ref = st.file_uploader("Fichier de référence (CSV : fichier, indicateur, valeur)", type=["csv"], key="ref")
+        if ref and st.session_state.records:
+            r = comparer(pd.read_csv(ref), df_records())
+            st.metric("Valeurs de référence retrouvées", f"{int(r.trouve.sum())} / {len(r)}")
+            st.dataframe(r[~r.trouve], width="stretch", hide_index=True)
+            st.caption("Les valeurs manquantes montrent où les règles échouent : c’est là que l’IA ou l’auditeur interviennent.")
+
+def onglet_coherence(A):
+    s, df = st.session_state, df_records()
+    ind = st.selectbox("Indicateur", list(IND), format_func=lambda k: f"{k} · {IND[k][0]}")
+    g = df[df.indicateur == ind]
+    st.subheader("Valeurs publiées")
+    if len(g):
+        v = g[["valeur", "periode", "fichier", "page", "perimetre", "methode"]].copy()
+        v["Complétude GRI"] = ["✓ unité " + ("✓ période" if p else "✗ période") + (" ✓ périmètre" if q else " ✗ périmètre") + (" ✓ méthode" if m else " ✗ méthode")
+                               for p, q, m in zip(g.periode, g.perimetre, g.methode)]
+        st.dataframe(v[["valeur", "periode", "fichier", "page", "Complétude GRI"]], width="stretch", hide_index=True)
+    else:
+        st.info("Extrayez d’abord les chiffres (onglet 1).")
+    st.subheader("Contrôles")
+    for a in [a for a in A if a[1] == ind and not a[2].startswith("Recalcul")]:
+        st.markdown(f"{ST[a[0]][0]} **{a[2]}** : {a[3]}")
+    with st.expander("Recalcul assisté"):
+        c = st.columns(3)
+        d, n, p = c[0].number_input("Valeur de départ", value=0.0), c[1].number_input("Valeur actuelle", value=0.0), c[2].number_input("Baisse publiée (%)", value=0.0)
+        if st.button("Recalculer") and d:
+            calc = (d - n) / d * 100
+            ecart = abs(calc - abs(p))
+            sta = "ok" if ecart <= .5 else ("warn" if ecart <= 2 else "ko")
+            s.recalculs.append(dict(ind=ind, s=sta, texte=f"({d} − {n}) ÷ {d} = {calc:.1f} % pour {abs(p)} % publié")); st.rerun()
+        for r in s.recalculs:
+            if r["ind"] == ind:
+                st.write(f"{ST[r['s']][0]} {r['texte']}")
+
+def onglet_alertes(A):
+    s = st.session_state
+    st.subheader("À contrôler en premier")
+    for i, (sta, ind, t, w) in enumerate(A):
+        k = ind + t
+        with st.container(border=True):
+            st.markdown(f"{ST[sta][0]} **{ST[sta][1]}** · {ind}")
+            st.markdown(f"**{t}**"); st.caption(w)
+            if sta != "ok":
+                c = st.columns([1, 1.2, 1, 3])
+                for col, lab in zip(c, ["confirmée", "justifiée", "écartée"]):
+                    if col.button(lab.capitalize(), key=f"{i}{lab}"):
+                        s.decisions[k] = lab; st.rerun()
+                if k in s.decisions:
+                    c[3].write(f"Décision : **{s.decisions[k]}**")
+
+def onglet_trace():
+    s, reg = st.session_state, lire_registre()
+    st.subheader("Registre des empreintes (SHA-256 chaînées)")
+    st.caption("Chaque fichier reçoit une empreinte liée à la précédente. Fichier enregistré puis modifié = « modifié ».")
+    rows = []
+    for e in reg:
+        cur = s.files.get(e["nom"], {}).get("sha")
+        rows.append({"Fichier": e["nom"], "Date": e["date"], "Empreinte": e["sha"][:16] + "…", "Chaîne": e["chaine"][:16] + "…",
+                     "État": "absent de l’espace de travail" if cur is None else ("inchangé" if cur == e["sha"] else "modifié depuis l’enregistrement")})
+    if rows:
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+    if st.button("Vérifier l’intégrité du registre"):
+        an = anomalies_registre()
+        st.success("Chaîne intacte.") if not an else [st.error(x) for x in an]
+    if st.checkbox("Je veux réinitialiser le registre") and st.button("Réinitialiser"):
+        LEDGER.unlink(missing_ok=True); st.rerun()
+
+def main():
+    st.set_page_config(page_title="Audit intelligent de la durabilité", page_icon="🌿", layout="wide")
+    s = st.session_state
+    for k, v in dict(files={}, records=[], decisions={}, recalculs=[], t_extract=None, up_key=0).items():
+        s.setdefault(k, v)
+    with st.sidebar:
+        st.header("Réglages")
+        s.manuel = st.number_input("Temps manuel estimé (min)", 1, 2000, 240)
+        s.ia = st.checkbox("Relecture IA en secours (optionnel)")
+        s.cle = st.text_input("Clé API Anthropic", os.getenv("ANTHROPIC_API_KEY", ""), type="password")
+        s.modele = st.text_input("Modèle", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5"))
+        s.max_ia = st.slider("Pages IA maximum", 0, 40, 10)
+        st.caption("L’outil prépare et cible l’audit : la décision finale revient à l’auditeur.")
+    st.title("Audit intelligent de la durabilité")
+    A = alertes(df_records())
+    entete(A)
+    t1, t2, t3, t4 = st.tabs(["1. Dépôt et extraction", "2. Cohérence", "3. Classement et alertes", "4. Traçabilité"])
+    with t1: onglet_depot()
+    with t2: onglet_coherence(A)
+    with t3: onglet_alertes(A)
+    with t4: onglet_trace()
+    if s.records:
+        out = df_records().drop(columns=["perimetre"]).assign(decisions=json.dumps(s.decisions, ensure_ascii=False))
+        st.sidebar.download_button("Exporter le dossier (CSV)", out.to_csv(index=False).encode("utf-8-sig"), "dossier_audit.csv", "text/csv")
+
+if __name__ == "__main__":
+    main()

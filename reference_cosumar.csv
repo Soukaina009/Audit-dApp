@@ -1,0 +1,29 @@
+fichier,indicateur,valeur,unite,periode,page,commentaire
+2021,Eau,90,%,2005→2021,38-39,Process betterave
+2021,Énergie,30,%,2005→2021,38-39,Process betterave
+2021,CO₂,38,%,2016→2021,38-39,Empreinte carbone
+2022,Eau,90,%,2005→2022,46-47,Process betterave
+2022,Énergie,39.4,%,2005→2022,46-47,Process betterave
+2022,CO₂,46,%,2016→2022,46-47,Émissions de GES
+2022,CO₂,17.2,%,2022 vs 2021,4-5,Empreinte carbone du Groupe
+2022,Accidents,15,%,2022,46-47,Taux de fréquence
+2022,Accidents,62,%,2022,46-47,Taux de gravité
+2023,Eau,73,%,10 ans,64-65,Sucreries de betterave
+2023,Eau,50,%,10 ans,64-65,Raffinerie de Casablanca
+2023,Énergie,27,%,10 ans,46-47,Process betterave
+2023,Énergie,18,%,10 ans,78-79,Par tonne de betterave
+2023,CO₂,46,%,2016→2023,30-31,Empreinte carbone
+2023,CO₂,417.632,kgCO2e/t,2021,82-83,Intensité carbone
+2023,CO₂,345.994,kgCO2e/t,2022,82-83,Intensité carbone
+2023,CO₂,345.096,kgCO2e/t,2023,82-83,Intensité carbone
+2023,CO₂,637,kgCO2e/t,2016,82-83,Année de référence
+2023,Accidents,50,%,2023,48-49,Taux de fréquence
+2024,Eau,59.7,%,11 ans,8-9,Raffinerie de Casablanca
+2024,Eau,0.56,m3/t,2024,80-81,Raffinerie (0.58 en 2023)
+2024,Eau,23.5,%,non précisée,62-63,Sucreries de betterave
+2024,Énergie,20.3,%,2020→2024,80-81,Combustibles
+2024,CO₂,50,%,2016→2024,8-9,Émissions de CO2
+2024,Accidents,0.24,%,2024,54-55,Taux de fréquence (0.33 en 2023)
+2024,Accidents,65,jours,2024,54-55,Jours d'arrêt (330 en 2023)
+web,CO₂,46,%,2016→2022,site,Site COSUMAR (hors PDF)
+web,CO₂,50,%,2016→2024,article,Le360 avril 2025 (hors PDF)
