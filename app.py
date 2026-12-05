@@ -18,6 +18,14 @@ IND = {  # indicateur : (code GRI, mots-clés)
     "CO₂": ("GRI 305-1/305-2", r"co2|co₂|gaz à effet de serre|\bges\b|carbone"),
     "Accidents": ("GRI 403-9", r"accident|fréquence|gravité|jours d.arrêt"),
 }
+CIBLE = {  # expressions précises : un chiffre n'est retenu que s'il est collé à l'une d'elles
+    "Eau": r"consommation d.eau|consommation en eau|eau industrielle|[ée]conomie d.eau|m3/t|m³/t",
+    "Énergie": r"consommation (?:d.)?[ée]nerg[ée]tique|consommation d.[ée]nergie|consommation de combustibles?|kwh/t",
+    "CO₂": r"empreinte carbone|[ée]missions? (?:de )?(?:co2|co₂|ges|gaz [àa] effet de serre)|\bges\b|bilan carbone|intensité carbone|kgco2e",
+    "Accidents": r"taux de fr[ée]quence|taux de gravit[ée]|accidents? du travail|jours d.arr[êe]t",
+}
+EXCL = r"formation|jours/homme|recrutement|actionnaire|fournisseurs? locaux"
+CUE = r"baisse|r[ée]duction|r[ée]duit|diminu|[ée]conomie|recul|hausse|augmentation|gain|\bvs\b|contre|entre|depuis|\d+ ans|taux de"
 VAL = re.compile(r"(?<![\w.,])([−\-–+]?\s?\d{1,3}(?:[ \u202f\u00a0]\d{3})*(?:[.,]\d+)?)\s?(%|kg ?CO2e/t|m3/t|m³/t|kWh/t|GWh|MWh|tCO2e|jours?)", re.I)
 PERIM = ["raffinerie", "betterave", "canne", "groupe", "sucrerie", "zaio", "sunabel", "suta", "surac", "doukkala"]
 ST = {"ok": ("🟢", "Concordant"), "warn": ("🟠", "À justifier"), "ko": ("🔴", "Contradiction"), "na": ("⚪", "Non vérifiable")}
@@ -60,15 +68,16 @@ def extraire_page(nom, p, texte):
         i = bisect.bisect_right(cuts, m.start())
         sa, sb = max(cuts[i - 1], m.start() - 220), min(cuts[i], m.end() + 220)  # phrase du chiffre
         best = None
-        for a, b in ((sa, sb), (max(0, m.start() - 150), min(len(t), m.end() + 150))):  # phrase d'abord, puis fenêtre
-            for k, (_, kw) in IND.items():
-                for mm in re.finditer(kw, t[a:b], re.I):
-                    d = abs(mm.start() + a - m.start())
-                    if best is None or d < best[0]:
-                        best = (d, k)
-            if best:
-                break
+        for k, kw in CIBLE.items():
+            for mm in re.finditer(kw, t[sa:sb], re.I):
+                s0, e0 = mm.start() + sa, mm.end() + sa
+                d = max(s0 - m.end(), m.start() - e0, 0)  # écart en caractères entre le chiffre et l'expression
+                if d <= 70 and (best is None or d < best[0]):
+                    best = (d, k)
         if not best:
+            continue
+        ex = [max(x.start() + sa - m.end(), m.start() - (x.end() + sa), 0) for x in re.finditer(EXCL, t[sa:sb], re.I)]  # même phrase seulement
+        if ex and min(ex) < best[0]:
             continue
         raw = re.sub(r"[ \u202f\u00a0]", "", m.group(1)).replace(",", ".").replace("−", "-").replace("–", "-")
         try:
@@ -80,12 +89,13 @@ def extraire_page(nom, p, texte):
             continue
         vus.add((nom, p, best[1], num, u))
         near = t[sa:sb]
-        per = periode(near)
+        per = periode(t[m.end(): m.end() + 80]) or periode(t[max(sa, m.start() - 70): m.start()]) or periode(near)
         peri = "+".join(x for x in PERIM if x in near.lower())
-        conf = min(.95, .6 + (.15 if per else 0) + (.1 if best[0] < 80 else 0) + (.1 if u != "%" else 0))
+        bruit = len(re.findall(r"\d+[.,]?\d*", t[max(0, m.start() - 60): m.end() + 60])) > 7  # tableau ou infographie
+        conf = .5 + (.2 if best[0] <= 40 else .1) + (.15 if per else 0) + (.1 if re.search(CUE, near, re.I) else 0) + (.1 if u != "%" else 0) - (.15 if bruit else 0)
         out.append(dict(fichier=nom, page=p, indicateur=best[1], valeur=m.group(1).strip() + " " + u, num=num, unite=u,
                         periode=per, perimetre=peri, methode=bool(re.search(r"iso|ghg|méthod|calcul|norme|facteur", near, re.I)),
-                        lecture="Règle", confiance=conf, contexte=t[max(0, m.start() - 110): m.end() + 110], verifie=False))
+                        lecture="Règle", confiance=max(.1, min(.95, conf)), contexte=t[max(0, m.start() - 110): m.end() + 110], verifie=False))
     return out
 
 def ia_page(nom, p, texte, cle, modele):
@@ -114,7 +124,7 @@ def lancer(opts, barre):
         pages = pages_pdf(f["sha"], f["data"], opts["debut"], opts["fin"]) if f["kind"] == "PDF" else [("texte", f["data"].decode("utf-8", "ignore"))]
         for p, txt in pages:
             r = extraire_page(nom, p, txt)
-            if not r and opts["ia"] and ia < opts["max_ia"] and any(re.search(k, txt, re.I) for _, k in IND.values()):
+            if not r and opts["ia"] and ia < opts["max_ia"] and any(re.search(k, txt, re.I) for k in CIBLE.values()):
                 r, ia = ia_page(nom, p, txt, opts["cle"], opts["modele"]), ia + 1
             recs += r
         barre.progress(i / len(s.files))
@@ -152,9 +162,13 @@ def df_records():
     return pd.DataFrame(st.session_state.records) if st.session_state.records else pd.DataFrame(
         columns=["id", "fichier", "page", "indicateur", "valeur", "num", "unite", "periode", "perimetre", "methode", "lecture", "confiance", "contexte", "verifie"])
 
+def df_utiles():
+    d = df_records()
+    return d[d.confiance >= st.session_state.seuil] if len(d) else d
+
 # ---------- interface ----------
 def entete(A):
-    s, df = st.session_state, df_records()
+    s, df = st.session_state, df_utiles()
     rouges = [a for a in A if a[0] == "ko"]
     conf = sum(1 for a in rouges if s.decisions.get(a[1] + a[2]) == "confirmée")
     c1, c2, c3 = st.columns(3)
@@ -194,8 +208,12 @@ def onglet_depot():
         barre.empty(); st.rerun()
     df = df_records()
     if len(df):
-        st.caption("Cochez « Vérifié » après avoir contrôlé la page source. Les lectures peu sûres sont à relire en premier.")
-        ed = st.data_editor(df[["verifie", "indicateur", "valeur", "periode", "fichier", "page", "lecture", "confiance", "contexte"]],
+        c1, c2 = st.columns([3, 2])
+        choix = c1.multiselect("Indicateurs affichés", list(IND), default=list(IND))
+        avec_p = c2.checkbox("Seulement les chiffres avec période")
+        vue = df[(df.confiance >= s.seuil) & df.indicateur.isin(choix) & ((df.periode != "") | (not avec_p))]
+        st.caption(f"{len(vue)} chiffre(s) affiché(s) sur {len(df)} détectés (seuil {s.seuil:.0%}, réglable à gauche). Cochez « Vérifié » après contrôle de la page source.")
+        ed = st.data_editor(vue[["verifie", "indicateur", "valeur", "periode", "fichier", "page", "lecture", "confiance", "contexte"]],
                             column_config={"verifie": st.column_config.CheckboxColumn("Vérifié"), "confiance": st.column_config.ProgressColumn("Confiance", min_value=0, max_value=1)},
                             disabled=["indicateur", "valeur", "periode", "fichier", "page", "lecture", "confiance", "contexte"], hide_index=True, width="stretch", key="ed")
         for i, v in ed.verifie.items():
@@ -220,7 +238,7 @@ def reference():
             st.caption("Les valeurs manquantes montrent où les règles échouent : c’est là que l’IA ou l’auditeur interviennent.")
 
 def onglet_coherence(A):
-    s, df = st.session_state, df_records()
+    s, df = st.session_state, df_utiles()
     ind = st.selectbox("Indicateur", list(IND), format_func=lambda k: f"{k} · {IND[k][0]}")
     g = df[df.indicateur == ind]
     st.subheader("Valeurs publiées")
@@ -291,9 +309,10 @@ def main():
         s.cle = st.text_input("Clé API Anthropic", os.getenv("ANTHROPIC_API_KEY", ""), type="password")
         s.modele = st.text_input("Modèle", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5"))
         s.max_ia = st.slider("Pages IA maximum", 0, 40, 10)
+        s.seuil = st.slider("Seuil de confiance (chiffres affichés)", 0.0, 0.95, 0.7, 0.05)
         st.caption("L’outil prépare et cible l’audit : la décision finale revient à l’auditeur.")
     st.title("Audit intelligent de la durabilité")
-    A = alertes(df_records())
+    A = alertes(df_utiles())
     entete(A)
     t1, t2, t3, t4 = st.tabs(["1. Dépôt et extraction", "2. Cohérence", "3. Classement et alertes", "4. Traçabilité"])
     with t1: onglet_depot()
