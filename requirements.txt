@@ -1,4 +1,5 @@
 streamlit>=1.50
+pymupdf>=1.24
 pdfplumber>=0.11
 pandas>=2.0
 anthropic>=0.40   # optionnel : relecture IA

@@ -1,6 +1,6 @@
 """Audit intelligent de la durabilité : extraire, vérifier, classer, tracer.
 Lancement : streamlit run app.py"""
-import bisect, hashlib, io, json, os, re, time, unicodedata
+import bisect, gc, hashlib, io, json, os, re, time, unicodedata
 from datetime import datetime
 from pathlib import Path
 import pandas as pd
@@ -10,6 +10,13 @@ try:
     import pdfplumber
 except ImportError:
     pdfplumber = None
+try:  # moteur rapide : environ 100 fois moins de CPU que pdfplumber pour lire le texte
+    import pymupdf as fitz
+except ImportError:
+    try:
+        import fitz
+    except ImportError:
+        fitz = None
 
 LEDGER = Path("registre_empreintes.json")
 IND = {  # indicateur : (code GRI, mots-clés)
@@ -181,18 +188,49 @@ def cibles(pages, n):
             sc.append((k + (3 if tb else 0), i))
     return [pages[i] for _, i in sorted(sorted(sc, reverse=True)[:n], key=lambda x: x[1])]
 
-@st.cache_data(show_spinner=False)
-def pages_pdf(sha, _data, debut, fin):
+def page_a_tableau(txt):
+    """Les tableaux coûtent cher à détecter : seulement si la page cite un indicateur et au moins 2 années."""
+    return len(set(re.findall(r"\b20\d{2}\b", txt))) >= 2 and any(re.search(k, txt, re.I) for k in CIBLE.values())
+
+def rapide(moteur):
+    return moteur == "fitz" and fitz is not None
+
+@st.cache_data(show_spinner=False, max_entries=6)
+def nb_pages(sha, _data, moteur):
+    if rapide(moteur):
+        with fitz.open(stream=_data, filetype="pdf") as d:
+            return d.page_count
     with pdfplumber.open(io.BytesIO(_data)) as pdf:
-        n, out = len(pdf.pages), []
-        for i in range(max(1, debut), (min(n, fin) if fin else n) + 1):
-            pg = pdf.pages[i - 1]
-            try:
-                tb = pg.extract_tables()
-            except Exception:
+        return len(pdf.pages)
+
+@st.cache_data(show_spinner=False, max_entries=6)
+def pages_pdf(sha, _data, debut, fin, moteur):
+    out = []
+    if rapide(moteur):
+        with fitz.open(stream=_data, filetype="pdf") as doc:
+            for i in range(max(1, debut), (min(doc.page_count, fin) if fin else doc.page_count) + 1):
+                pg = doc[i - 1]
+                txt = pg.get_text("text")
                 tb = []
-            out.append((i, pg.extract_text() or "", tb))
+                if page_a_tableau(txt):
+                    try:
+                        tb = [x.extract() for x in pg.find_tables().tables]
+                    except Exception:
+                        tb = []
+                out.append((i, txt, tb))
         return out
+    with pdfplumber.open(io.BytesIO(_data)) as pdf:
+        for i in range(max(1, debut), (min(len(pdf.pages), fin) if fin else len(pdf.pages)) + 1):
+            pg = pdf.pages[i - 1]
+            txt, tb = pg.extract_text() or "", []
+            if page_a_tableau(txt):
+                try:
+                    tb = pg.extract_tables()
+                except Exception:
+                    tb = []
+            out.append((i, txt, tb))
+            pg.flush_cache()  # libère la mémoire page après page
+    return out
 
 def motifs_valeur(valeur):
     """Motifs de recherche du chiffre, du plus précis au plus souple (espaces, signe − / -, virgule / point)."""
@@ -222,8 +260,7 @@ def motifs_valeur(valeur):
     return motifs
 
 
-@st.cache_data(show_spinner=False)
-def image_page(sha, _data, page, valeur):
+def _image_plumber(_data, page, valeur):
     """Image de la page du PDF, avec le chiffre repéré surligné en jaune."""
     with pdfplumber.open(io.BytesIO(_data)) as pdf:
         pg = pdf.pages[int(page) - 1]
@@ -243,6 +280,36 @@ def image_page(sha, _data, page, valeur):
         return buf.getvalue(), trouve
 
 
+def candidats_valeur(valeur):
+    """Écritures possibles du chiffre dans le PDF, de la plus précise à la plus souple."""
+    m = re.match(r"\s*([-−–+]?\s*\d[\d \u202f\u00a0.,]*\d|[-−–+]?\d)\s*(.*)$", str(valeur).strip())
+    if not m:
+        return [str(valeur).strip()] if str(valeur).strip() else []
+    nb, u = re.sub(r"[\u202f\u00a0]", " ", m.group(1)).strip(), m.group(2).strip()
+    sans = nb.lstrip("-−–+ ").strip()
+    c = []
+    for n in dict.fromkeys([nb, nb.replace("−", "-"), nb.replace("-", "−"), sans]):
+        c += [f"{n} {u}", f"{n}\u00a0{u}", f"{n}{u}"] if u else []
+        c.append(n)
+    return list(dict.fromkeys(x.strip() for x in c if x.strip()))
+
+@st.cache_data(show_spinner=False, max_entries=20)
+def image_page(sha, _data, page, valeur, moteur):
+    """Image de la page du PDF, avec le chiffre repéré surligné."""
+    if not rapide(moteur):
+        return _image_plumber(_data, page, valeur)
+    with fitz.open(stream=_data, filetype="pdf") as doc:
+        pg, trouve = doc[int(page) - 1], False
+        for c in candidats_valeur(valeur):
+            quads = pg.search_for(c, quads=True)
+            if quads:
+                for q in quads[:6]:
+                    pg.add_highlight_annot(q)
+                trouve = True
+                break
+        return pg.get_pixmap(dpi=100).tobytes("png"), trouve
+
+
 def poser_verifie(i, val):
     st.session_state.records[i]["verifie"] = bool(val)
     st.session_state[f"v{i}"] = bool(val)
@@ -258,7 +325,7 @@ def afficher_page(i):
         st.info("Aperçu indisponible (fichier texte ou page inconnue).")
     else:
         try:
-            png, trouve = image_page(f["sha"], f["data"], r["page"], r["valeur"])
+            png, trouve = image_page(f["sha"], f["data"], r["page"], r["valeur"], st.session_state.moteur)
             st.image(png, width="stretch")
             if not trouve:
                 st.caption("Chiffre non repéré automatiquement sur l’image : cherchez-le dans la page.")
@@ -282,7 +349,7 @@ def lancer(opts, barre):
     recs = []  # uniquement les chiffres lus dans les fichiers déposés
     s.rejets_ia, s.erreurs_ia = 0, []
     for i, (nom, f) in enumerate(s.files.items(), 1):
-        pages = pages_pdf(f["sha"], f["data"], opts["debut"], opts["fin"]) if f["kind"] == "PDF" else [("texte", f["data"].decode("utf-8", "ignore"), [])]
+        pages = pages_pdf(f["sha"], f["data"], opts["debut"], opts["fin"], opts["moteur"]) if f["kind"] == "PDF" else [("texte", f["data"].decode("utf-8", "ignore"), [])]
         if mode == "ia":
             for p, txt, tb in cibles(pages, opts["max_ia"]):
                 recs += ia_page(nom, p, txt + "\n" + tables_md(tb), opts["cle"], opts["modele"])
@@ -294,6 +361,7 @@ def lancer(opts, barre):
                     r, n_ia = ia_page(nom, p, txt + "\n" + tables_md(tb), opts["cle"], opts["modele"]), n_ia + 1
                 recs += r
         barre.progress(i / len(s.files))
+        gc.collect()
     for i, r in enumerate(recs, 1):
         r["id"], r["page"] = i, str(r["page"])
     s.records, s.t_extract = recs, time.time() - t0
@@ -357,7 +425,8 @@ def onglet_depot():
             s.files[nom] = {"data": t.encode("utf-8"), "sha": H(t), "kind": "Texte"}; enregistrer(nom, H(t)); st.rerun()
     for nom, f in list(s.files.items()):
         a, b = st.columns([6, 1])
-        a.write(f"📄 **{nom}** · {f['kind']} · {len(f['data']) / 1e6:.1f} Mo")
+        npg = nb_pages(f["sha"], f["data"], s.moteur) if f["kind"] == "PDF" and (fitz or pdfplumber) else None
+        a.write(f"📄 **{nom}** · {f['kind']} · {len(f['data']) / 1e6:.1f} Mo" + (f" · {npg} pages" if npg else ""))
         if b.button("Supprimer", key="del" + nom):
             del s.files[nom]; s.records = [r for r in s.records if r["fichier"] != nom]; st.rerun()
     if not s.files and not s.records:
@@ -366,13 +435,16 @@ def onglet_depot():
         st.error("pdfplumber n’est pas installé : pip install pdfplumber"); return
     c1, c2 = st.columns(2)
     debut, fin = c1.number_input("Première page (PDF)", 1, 9999, 1), c2.number_input("Dernière page (0 = toutes)", 0, 9999, 0)
+    tot = sum(max(0, min(nb_pages(f["sha"], f["data"], s.moteur), int(fin) or 10**6) - int(debut) + 1) for f in s.files.values() if f["kind"] == "PDF")
+    if tot and not rapide(s.moteur) and tot > 150:
+        st.warning(f"{tot} pages à lire avec pdfplumber : plusieurs minutes. Limitez la plage à la partie ESG, ou choisissez le moteur rapide.")
     if s.mode != "regles" and not s.cle:
         st.warning("Aucune clé API : l’extraction se fera par règles seules. Ajoutez une clé dans la barre latérale pour la méthode IA.")
     if s.rejets_ia or s.erreurs_ia:
         st.caption(f"IA : {s.rejets_ia} lecture(s) rejetée(s) (citation introuvable ou nombre absent de la citation). " + (f"Erreurs : {s.erreurs_ia[:2]}" if s.erreurs_ia else ""))
     if s.files and st.button("Extraire les chiffres", type="primary"):
         barre = st.progress(0.0, "Extraction en cours…")
-        lancer(dict(debut=int(debut), fin=int(fin), mode=s.mode, cle=s.cle, modele=s.modele, max_ia=s.max_ia), barre)
+        lancer(dict(debut=int(debut), fin=int(fin), mode=s.mode, cle=s.cle, modele=s.modele, max_ia=s.max_ia, moteur=s.moteur), barre)
         barre.empty(); st.rerun()
     df = df_records()
     if len(df):
@@ -382,7 +454,7 @@ def onglet_depot():
         vue = df[(df.confiance >= s.seuil) & df.indicateur.isin(choix) & ((df.periode != "") | (not avec_p))]
         st.caption(f"{len(vue)} chiffre(s) affiché(s) sur {len(df)} détectés (seuil {s.seuil:.0%}, réglable à gauche). Après contrôle de la page source, cliquez sur « Marquer comme vérifié ».")
         st.caption("Cochez « Vérifié » après contrôle. Cliquez sur le numéro de page en bleu pour ouvrir la page du document (chiffre surligné).")
-        par = 15
+        par = 10
         ids = list(vue.index)
         npg = max(1, -(-len(ids) // par))
         pg = st.number_input("Page du tableau", 1, npg, 1, key="pg_tab") if npg > 1 else 1
@@ -397,7 +469,7 @@ def onglet_depot():
             c[1].write(r["indicateur"]); c[2].write(r["valeur"]); c[3].write(r["periode"] or "–"); c[4].write(r["fichier"])
             if c[5].button(f":blue[:material/open_in_new: p. {r['page']}]", key=f"p{i}", type="tertiary", help="Ouvrir la page du document"):
                 afficher_page(i)
-            c[6].write(r["lecture"]); c[7].progress(float(r["confiance"]), text=f"{r['confiance']:.0%}")
+            c[6].write(r["lecture"]); c[7].write(f"{r['confiance']:.0%}")
     reference()
 
 def comparer(r, df):
@@ -481,6 +553,7 @@ def main():
         st.header("Réglages")
         s.manuel = st.number_input("Temps manuel estimé (min)", 1, 2000, 240)
         s.mode = MODES[st.radio("Méthode d’extraction", list(MODES))]
+        s.moteur = {"Rapide (PyMuPDF)": "fitz", "Précis (pdfplumber)": "plumber"}[st.radio("Moteur de lecture des PDF", ["Rapide (PyMuPDF)", "Précis (pdfplumber)"])]
         s.cle = st.text_input("Clé API Anthropic", cle_defaut(), type="password")
         s.modele = st.text_input("Modèle", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5"))
         s.max_ia = st.slider("Pages envoyées à l’IA (par fichier)", 1, 60, 25)
