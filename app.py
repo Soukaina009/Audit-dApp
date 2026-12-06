@@ -243,6 +243,11 @@ def image_page(sha, _data, page, valeur):
         return buf.getvalue(), trouve
 
 
+def poser_verifie(i, val):
+    st.session_state.records[i]["verifie"] = bool(val)
+    st.session_state[f"v{i}"] = bool(val)
+
+
 @st.dialog("Page source", width="large")
 def afficher_page(i):
     r = st.session_state.records[i]
@@ -260,13 +265,15 @@ def afficher_page(i):
         except Exception as e:
             st.warning(f"Aperçu impossible : {e}")
     if r.get("verifie"):
-        if st.button("Retirer « vérifié »"):
-            r["verifie"] = False; st.rerun()
-    elif st.button("✔ Marquer comme vérifié", type="primary"):
-        r["verifie"] = True; st.rerun()
+        if st.button("Retirer « vérifié »", on_click=poser_verifie, args=(i, False)):
+            st.rerun()
+    elif st.button("✔ Marquer comme vérifié", type="primary", on_click=poser_verifie, args=(i, True)):
+        st.rerun()
 
 
 def lancer(opts, barre):
+    for k in [k for k in st.session_state if re.fullmatch(r"v\d+", str(k))]:
+        del st.session_state[k]  # cases « Vérifié » : repartir des nouvelles lignes
     s, t0, mode = st.session_state, time.time(), opts["mode"]
     if not s.files:
         return
@@ -374,18 +381,24 @@ def onglet_depot():
         avec_p = c2.checkbox("Seulement les chiffres avec période")
         vue = df[(df.confiance >= s.seuil) & df.indicateur.isin(choix) & ((df.periode != "") | (not avec_p))]
         st.caption(f"{len(vue)} chiffre(s) affiché(s) sur {len(df)} détectés (seuil {s.seuil:.0%}, réglable à gauche). Après contrôle de la page source, cliquez sur « Marquer comme vérifié ».")
-        aff = vue[["verifie", "indicateur", "valeur", "periode", "fichier", "page", "lecture", "confiance", "contexte"]].copy()
-        aff["verifie"] = aff["verifie"].map(lambda v: "✔" if v else "")
-        aff = aff.rename(columns={"verifie": "Vérifié"})
-        st.caption("👆 Cliquez sur une ligne : la page du document s’ouvre avec le chiffre surligné.")
-        ev = st.dataframe(aff, column_config={"confiance": st.column_config.ProgressColumn("Confiance", min_value=0, max_value=1)},
-                          hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="tab")
-        rows = ev.selection.rows
-        if not rows:
-            s.vu = None
-        elif s.vu != rows[0]:
-            s.vu = rows[0]
-            afficher_page(int(vue.index[rows[0]]))
+        st.caption("Cochez « Vérifié » après contrôle. Cliquez sur le numéro de page en bleu pour ouvrir la page du document (chiffre surligné).")
+        par = 15
+        ids = list(vue.index)
+        npg = max(1, -(-len(ids) // par))
+        pg = st.number_input("Page du tableau", 1, npg, 1, key="pg_tab") if npg > 1 else 1
+        L = [0.7, 1.1, 1.4, 1.1, 2.2, 1, 1.3, 1.1, 4]
+        for col, h in zip(st.columns(L), ["Vérifié", "Indicateur", "Valeur", "Période", "Fichier", "Page", "Lecture", "Confiance", "Contexte"]):
+            col.markdown(f"**{h}**")
+        for i in ids[(pg - 1) * par: pg * par]:
+            r = s.records[i]
+            c = st.columns(L, vertical_alignment="center")
+            c[0].checkbox("Vérifié", value=bool(r["verifie"]), key=f"v{i}", label_visibility="collapsed",
+                          on_change=lambda i=i: s.records[i].update(verifie=bool(s[f"v{i}"])))
+            c[1].write(r["indicateur"]); c[2].write(r["valeur"]); c[3].write(r["periode"] or "–"); c[4].write(r["fichier"])
+            if c[5].button(f":blue[:material/open_in_new: p. {r['page']}]", key=f"p{i}", type="tertiary", help="Ouvrir la page du document"):
+                afficher_page(i)
+            c[6].write(r["lecture"]); c[7].progress(float(r["confiance"]), text=f"{r['confiance']:.0%}")
+            c[8].caption(r["contexte"][:110] + ("…" if len(r["contexte"]) > 110 else ""), help=r["contexte"])
     reference()
 
 def comparer(r, df):
