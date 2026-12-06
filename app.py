@@ -194,6 +194,34 @@ def pages_pdf(sha, _data, debut, fin):
             out.append((i, pg.extract_text() or "", tb))
         return out
 
+def motifs_valeur(valeur):
+    """Motifs de recherche du chiffre, du plus précis au plus souple (espaces, signe − / -, virgule / point)."""
+    v = str(valeur).strip()
+    m = re.match(r"\s*([-−–+]?\s*[\d][\d \u202f\u00a0.,]*\d|[-−–+]?\d)\s*(.*)$", v)
+    if not m:
+        return [re.escape(v)] if v else []
+    nb, unite = m.group(1), re.sub(r"\s+", "", m.group(2))
+    sep = r"[\s\u202f\u00a0]*"
+    corps = ""
+    for ch in re.sub(r"[\s\u202f\u00a0]+", " ", nb):
+        if ch in "-−–":
+            corps += "[-−–]"
+        elif ch in ".,":
+            corps += "[.,]"
+        elif ch == " ":
+            corps += sep
+        else:
+            corps += re.escape(ch)
+    u = sep.join(re.escape(c) for c in unite)
+    seul = r"(?<![\d.,])" + corps + r"(?![\d])"
+    motifs = []
+    if unite:
+        motifs.append(r"(?<![\d.,])" + corps + sep + u)
+    motifs.append(seul)
+    motifs.append(re.sub(r"^\[-−–\]", "", corps))  # sans le signe
+    return motifs
+
+
 @st.cache_data(show_spinner=False)
 def image_page(sha, _data, page, valeur):
     """Image de la page du PDF, avec le chiffre repéré surligné en jaune."""
@@ -201,11 +229,9 @@ def image_page(sha, _data, page, valeur):
         pg = pdf.pages[int(page) - 1]
         im = pg.to_image(resolution=110)
         trouve = False
-        for v in {str(valeur).strip(), re.sub(r"\s+", " ", str(valeur)).strip()}:
-            if not v:
-                continue
+        for pat in motifs_valeur(valeur):
             try:
-                rects = pg.search(re.escape(v), regex=True)
+                rects = pg.search(pat, regex=True)
             except Exception:
                 rects = []
             if rects:
@@ -217,20 +243,27 @@ def image_page(sha, _data, page, valeur):
         return buf.getvalue(), trouve
 
 
-def afficher_page(r):
+@st.dialog("Page source", width="large")
+def afficher_page(i):
+    r = st.session_state.records[i]
     f = st.session_state.files.get(r["fichier"])
-    st.markdown(f"**Page {r['page']} — {r['fichier']}** · {r['indicateur']} : `{r['valeur']}`")
+    st.markdown(f"**{r['fichier']} — page {r['page']}** · {r['indicateur']} : `{r['valeur']}`")
     st.caption(r.get("contexte", ""))
     if not f or f["kind"] != "PDF" or not str(r["page"]).isdigit():
         st.info("Aperçu indisponible (fichier texte ou page inconnue).")
-        return
-    try:
-        png, trouve = image_page(f["sha"], f["data"], r["page"], r["valeur"])
-        st.image(png, width="stretch")
-        if not trouve:
-            st.caption("Chiffre non repéré automatiquement sur l’image : cherchez-le dans la page.")
-    except Exception as e:
-        st.warning(f"Aperçu impossible : {e}")
+    else:
+        try:
+            png, trouve = image_page(f["sha"], f["data"], r["page"], r["valeur"])
+            st.image(png, width="stretch")
+            if not trouve:
+                st.caption("Chiffre non repéré automatiquement sur l’image : cherchez-le dans la page.")
+        except Exception as e:
+            st.warning(f"Aperçu impossible : {e}")
+    if r.get("verifie"):
+        if st.button("Retirer « vérifié »"):
+            r["verifie"] = False; st.rerun()
+    elif st.button("✔ Marquer comme vérifié", type="primary"):
+        r["verifie"] = True; st.rerun()
 
 
 def lancer(opts, barre):
@@ -278,10 +311,8 @@ def alertes(df):
         inc = g[(g.periode == "") | (g.perimetre == "") | (~g.methode)]
         if len(inc):
             A.append(("warn", ind, f"{len(inc)} chiffre(s) sur {len(g)} à compléter", "Période, périmètre ou méthode non repérés près du chiffre (complétude GRI)."))
-        if not comp and not any(r["ind"] == ind for r in st.session_state.recalculs):
-            A.append(("na", ind, "Aucune comparaison possible", "Pas de second chiffre comparable : demander la donnée ou faire un recalcul."))
-    for r in st.session_state.recalculs:
-        A.append((r["s"], r["ind"], "Recalcul : " + r["texte"], "Saisi par l’auditeur."))
+        if not comp:
+            A.append(("na", ind, "Aucune comparaison possible", "Pas de second chiffre comparable : demander la donnée à l’entreprise."))
     return sorted(A, key=lambda a: ["ko", "warn", "na", "ok"].index(a[0]))
 
 def df_records():
@@ -342,18 +373,19 @@ def onglet_depot():
         choix = c1.multiselect("Indicateurs affichés", list(IND), default=list(IND))
         avec_p = c2.checkbox("Seulement les chiffres avec période")
         vue = df[(df.confiance >= s.seuil) & df.indicateur.isin(choix) & ((df.periode != "") | (not avec_p))]
-        st.caption(f"{len(vue)} chiffre(s) affiché(s) sur {len(df)} détectés (seuil {s.seuil:.0%}, réglable à gauche). Cochez « Vérifié » après contrôle de la page source.")
-        vue = vue[["verifie", "indicateur", "valeur", "periode", "fichier", "page", "lecture", "confiance", "contexte"]].copy()
-        vue.insert(0, "voir", False)
-        ed = st.data_editor(vue,
-                            column_config={"voir": st.column_config.CheckboxColumn("Voir la page", help="Cochez pour ouvrir la page du document sous le tableau"),
-                                           "verifie": st.column_config.CheckboxColumn("Vérifié"), "confiance": st.column_config.ProgressColumn("Confiance", min_value=0, max_value=1)},
-                            disabled=["indicateur", "valeur", "periode", "fichier", "page", "lecture", "confiance", "contexte"], hide_index=True, width="stretch", key="ed")
-        for i, v in ed.verifie.items():
-            s.records[i]["verifie"] = bool(v)
-        for i in ed.index[ed.voir][:1]:  # une page à la fois (la première cochée)
-            st.divider()
-            afficher_page(s.records[i])
+        st.caption(f"{len(vue)} chiffre(s) affiché(s) sur {len(df)} détectés (seuil {s.seuil:.0%}, réglable à gauche). Après contrôle de la page source, cliquez sur « Marquer comme vérifié ».")
+        aff = vue[["verifie", "indicateur", "valeur", "periode", "fichier", "page", "lecture", "confiance", "contexte"]].copy()
+        aff["verifie"] = aff["verifie"].map(lambda v: "✔" if v else "")
+        aff = aff.rename(columns={"verifie": "Vérifié"})
+        st.caption("👆 Cliquez sur une ligne : la page du document s’ouvre avec le chiffre surligné.")
+        ev = st.dataframe(aff, column_config={"confiance": st.column_config.ProgressColumn("Confiance", min_value=0, max_value=1)},
+                          hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="tab")
+        rows = ev.selection.rows
+        if not rows:
+            s.vu = None
+        elif s.vu != rows[0]:
+            s.vu = rows[0]
+            afficher_page(int(vue.index[rows[0]]))
     reference()
 
 def comparer(r, df):
@@ -386,19 +418,8 @@ def onglet_coherence(A):
     else:
         st.info("Extrayez d’abord les chiffres (onglet 1).")
     st.subheader("Contrôles")
-    for a in [a for a in A if a[1] == ind and not a[2].startswith("Recalcul")]:
+    for a in [a for a in A if a[1] == ind]:
         st.markdown(f"{ST[a[0]][0]} **{a[2]}** : {a[3]}")
-    with st.expander("Recalcul assisté"):
-        c = st.columns(3)
-        d, n, p = c[0].number_input("Valeur de départ", value=0.0), c[1].number_input("Valeur actuelle", value=0.0), c[2].number_input("Baisse publiée (%)", value=0.0)
-        if st.button("Recalculer") and d:
-            calc = (d - n) / d * 100
-            ecart = abs(calc - abs(p))
-            sta = "ok" if ecart <= .5 else ("warn" if ecart <= 2 else "ko")
-            s.recalculs.append(dict(ind=ind, s=sta, texte=f"({d} − {n}) ÷ {d} = {calc:.1f} % pour {abs(p)} % publié")); st.rerun()
-        for r in s.recalculs:
-            if r["ind"] == ind:
-                st.write(f"{ST[r['s']][0]} {r['texte']}")
 
 def onglet_alertes(A):
     s = st.session_state
@@ -415,6 +436,11 @@ def onglet_alertes(A):
                         s.decisions[k] = lab; st.rerun()
                 if k in s.decisions:
                     c[3].write(f"Décision : **{s.decisions[k]}**")
+                if s.decisions.get(k) == "justifiée":
+                    s.justifs[k] = st.text_area("Justification de l’auditeur", s.justifs.get(k, ""), key=f"just{i}",
+                                                placeholder="Ex. : l’écart vient d’un périmètre différent (site vs groupe), confirmé par l’entreprise le …")
+                    if not s.justifs[k].strip():
+                        st.caption("⚠ Écrivez la justification pour qu’elle soit conservée dans l’export.")
 
 def onglet_trace():
     s, reg = st.session_state, lire_registre()
@@ -436,7 +462,7 @@ def onglet_trace():
 def main():
     st.set_page_config(page_title="Audit intelligent de la durabilité", page_icon="🌿", layout="wide")
     s = st.session_state
-    for k, v in dict(files={}, records=[], decisions={}, recalculs=[], t_extract=None, up_key=0, cache_ia={}, erreurs_ia=[], rejets_ia=0).items():
+    for k, v in dict(files={}, records=[], decisions={}, justifs={}, vu=None, t_extract=None, up_key=0, cache_ia={}, erreurs_ia=[], rejets_ia=0).items():
         s.setdefault(k, v)
     s.records = [r for r in s.records if not str(r.get("lecture", "")).startswith("Relevé")]  # ancien relevé : supprimé
     with st.sidebar:
@@ -457,7 +483,7 @@ def main():
     with t3: onglet_alertes(A)
     with t4: onglet_trace()
     if s.records:
-        out = df_records().drop(columns=["perimetre"]).assign(decisions=json.dumps(s.decisions, ensure_ascii=False))
+        out = df_records().drop(columns=["perimetre"]).assign(decisions=json.dumps(s.decisions, ensure_ascii=False), justifications=json.dumps(s.justifs, ensure_ascii=False))
         st.sidebar.download_button("Exporter le dossier (CSV)", out.to_csv(index=False).encode("utf-8-sig"), "dossier_audit.csv", "text/csv")
 
 if __name__ == "__main__":
