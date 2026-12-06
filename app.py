@@ -194,23 +194,13 @@ def pages_pdf(sha, _data, debut, fin):
             out.append((i, pg.extract_text() or "", tb))
         return out
 
-def charger_releve():
-    s, f = st.session_state, Path(__file__).with_name("releve_cosumar.csv")
-    if not f.exists() or any(r["lecture"].startswith("Relevé") for r in s.records):
-        return
-    for r in pd.read_csv(f).fillna("").to_dict("records"):
-        r.update(page=str(r["page"]), verifie=False, methode=bool(r["methode"]))
-        s.records.append(r)
-    for i, r in enumerate(s.records, 1):
-        r["id"] = i
-
 def lancer(opts, barre):
     s, t0, mode = st.session_state, time.time(), opts["mode"]
     if not s.files:
         return
     if mode != "regles" and not opts["cle"]:
         mode = "regles"  # pas de clé : règles seules
-    recs = [r for r in s.records if r["lecture"].startswith("Relevé")]
+    recs = []  # uniquement les chiffres lus dans les fichiers déposés
     s.rejets_ia, s.erreurs_ia = 0, []
     for i, (nom, f) in enumerate(s.files.items(), 1):
         pages = pages_pdf(f["sha"], f["data"], opts["debut"], opts["fin"]) if f["kind"] == "PDF" else [("texte", f["data"].decode("utf-8", "ignore"), [])]
@@ -276,8 +266,6 @@ def entete(A):
 def onglet_depot():
     s = st.session_state
     st.subheader("Déposer les rapports")
-    if st.button("Charger le relevé de référence (lecture IA, à vérifier)"):
-        charger_releve(); st.rerun()
     up = st.file_uploader("PDF, TXT ou CSV", type=["pdf", "txt", "csv"], accept_multiple_files=True, key=f"up{s.up_key}")
     if up:
         for f in up:
@@ -405,6 +393,7 @@ def main():
     s = st.session_state
     for k, v in dict(files={}, records=[], decisions={}, recalculs=[], t_extract=None, up_key=0, cache_ia={}, erreurs_ia=[], rejets_ia=0).items():
         s.setdefault(k, v)
+    s.records = [r for r in s.records if not str(r.get("lecture", "")).startswith("Relevé")]  # ancien relevé : supprimé
     with st.sidebar:
         st.header("Réglages")
         s.manuel = st.number_input("Temps manuel estimé (min)", 1, 2000, 240)
