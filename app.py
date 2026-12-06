@@ -98,7 +98,7 @@ def extraire_page(nom, p, texte):
                         lecture="Règle", confiance=max(.1, min(.95, conf)), contexte=t[max(0, m.start() - 110): m.end() + 110], verifie=False))
     return out
 
-MODES = {"IA ciblée, citations vérifiées (recommandé)": "ia", "Règles seules (gratuit)": "regles", "Règles + IA en secours": "mixte"}
+MODES = {"Règles seules (gratuit)": "regles", "IA ciblée, citations vérifiées": "ia", "Règles + IA en secours": "mixte"}
 SYS = ("Tu aides un auditeur de durabilité. Extrais d'une page de rapport UNIQUEMENT les chiffres relatifs à : Eau (consommation d'eau), "
        "Énergie (consommation d'énergie), CO₂ (émissions de GES, empreinte carbone, intensité carbone), Accidents (taux de fréquence, taux de gravité, "
        "nombre d'accidents, jours d'arrêt). Ignore tout le reste (finance, formation, effectifs, gouvernance, agriculteurs, production). "
@@ -193,6 +193,45 @@ def pages_pdf(sha, _data, debut, fin):
                 tb = []
             out.append((i, pg.extract_text() or "", tb))
         return out
+
+@st.cache_data(show_spinner=False)
+def image_page(sha, _data, page, valeur):
+    """Image de la page du PDF, avec le chiffre repéré surligné en jaune."""
+    with pdfplumber.open(io.BytesIO(_data)) as pdf:
+        pg = pdf.pages[int(page) - 1]
+        im = pg.to_image(resolution=110)
+        trouve = False
+        for v in {str(valeur).strip(), re.sub(r"\s+", " ", str(valeur)).strip()}:
+            if not v:
+                continue
+            try:
+                rects = pg.search(re.escape(v), regex=True)
+            except Exception:
+                rects = []
+            if rects:
+                im.draw_rects(rects, fill=(255, 230, 0, 110), stroke=(255, 140, 0, 255), stroke_width=2)
+                trouve = True
+                break
+        buf = io.BytesIO()
+        (im.annotated if trouve else im.original).save(buf, format="PNG")
+        return buf.getvalue(), trouve
+
+
+def afficher_page(r):
+    f = st.session_state.files.get(r["fichier"])
+    st.markdown(f"**Page {r['page']} — {r['fichier']}** · {r['indicateur']} : `{r['valeur']}`")
+    st.caption(r.get("contexte", ""))
+    if not f or f["kind"] != "PDF" or not str(r["page"]).isdigit():
+        st.info("Aperçu indisponible (fichier texte ou page inconnue).")
+        return
+    try:
+        png, trouve = image_page(f["sha"], f["data"], r["page"], r["valeur"])
+        st.image(png, width="stretch")
+        if not trouve:
+            st.caption("Chiffre non repéré automatiquement sur l’image : cherchez-le dans la page.")
+    except Exception as e:
+        st.warning(f"Aperçu impossible : {e}")
+
 
 def lancer(opts, barre):
     s, t0, mode = st.session_state, time.time(), opts["mode"]
@@ -304,11 +343,17 @@ def onglet_depot():
         avec_p = c2.checkbox("Seulement les chiffres avec période")
         vue = df[(df.confiance >= s.seuil) & df.indicateur.isin(choix) & ((df.periode != "") | (not avec_p))]
         st.caption(f"{len(vue)} chiffre(s) affiché(s) sur {len(df)} détectés (seuil {s.seuil:.0%}, réglable à gauche). Cochez « Vérifié » après contrôle de la page source.")
-        ed = st.data_editor(vue[["verifie", "indicateur", "valeur", "periode", "fichier", "page", "lecture", "confiance", "contexte"]],
-                            column_config={"verifie": st.column_config.CheckboxColumn("Vérifié"), "confiance": st.column_config.ProgressColumn("Confiance", min_value=0, max_value=1)},
+        vue = vue[["verifie", "indicateur", "valeur", "periode", "fichier", "page", "lecture", "confiance", "contexte"]].copy()
+        vue.insert(0, "voir", False)
+        ed = st.data_editor(vue,
+                            column_config={"voir": st.column_config.CheckboxColumn("Voir la page", help="Cochez pour ouvrir la page du document sous le tableau"),
+                                           "verifie": st.column_config.CheckboxColumn("Vérifié"), "confiance": st.column_config.ProgressColumn("Confiance", min_value=0, max_value=1)},
                             disabled=["indicateur", "valeur", "periode", "fichier", "page", "lecture", "confiance", "contexte"], hide_index=True, width="stretch", key="ed")
         for i, v in ed.verifie.items():
             s.records[i]["verifie"] = bool(v)
+        for i in ed.index[ed.voir][:1]:  # une page à la fois (la première cochée)
+            st.divider()
+            afficher_page(s.records[i])
     reference()
 
 def comparer(r, df):
