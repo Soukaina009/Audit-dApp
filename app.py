@@ -386,8 +386,8 @@ def onglet_depot():
         ids = list(vue.index)
         npg = max(1, -(-len(ids) // par))
         pg = st.number_input("Page du tableau", 1, npg, 1, key="pg_tab") if npg > 1 else 1
-        L = [0.7, 1.1, 1.4, 1.1, 2.2, 1, 1.3, 1.1, 4]
-        for col, h in zip(st.columns(L), ["Vérifié", "Indicateur", "Valeur", "Période", "Fichier", "Page", "Lecture", "Confiance", "Contexte"]):
+        L = [0.8, 1.2, 1.6, 1.3, 3, 1.2, 1.4, 1.6]
+        for col, h in zip(st.columns(L), ["Vérifié", "Indicateur", "Valeur", "Période", "Fichier", "Page", "Lecture", "Confiance"]):
             col.markdown(f"**{h}**")
         for i in ids[(pg - 1) * par: pg * par]:
             r = s.records[i]
@@ -398,7 +398,6 @@ def onglet_depot():
             if c[5].button(f":blue[:material/open_in_new: p. {r['page']}]", key=f"p{i}", type="tertiary", help="Ouvrir la page du document"):
                 afficher_page(i)
             c[6].write(r["lecture"]); c[7].progress(float(r["confiance"]), text=f"{r['confiance']:.0%}")
-            c[8].caption(r["contexte"][:110] + ("…" if len(r["contexte"]) > 110 else ""), help=r["contexte"])
     reference()
 
 def comparer(r, df):
