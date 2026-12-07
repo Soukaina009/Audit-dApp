@@ -31,6 +31,76 @@ PERIM = ["raffinerie", "betterave", "canne", "groupe", "sucrerie", "zaio", "suna
 ST = {"ok": ("🟢", "Concordant"), "warn": ("🟠", "À justifier"), "ko": ("🔴", "Contradiction"), "na": ("⚪", "Non vérifiable")}
 H = lambda s: hashlib.sha256(s.encode("utf-8")).hexdigest()
 
+# ---------- sources par lien (PDF ou page web) ----------
+from html.parser import HTMLParser
+from urllib.parse import urlparse, urljoin, unquote
+import ipaddress, socket
+
+class _Texte(HTMLParser):
+    """Extrait le texte visible d'une page web (sans scripts ni styles)."""
+    def __init__(self):
+        super().__init__(); self.out, self.skip = [], 0
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "noscript", "svg", "head"):
+            self.skip += 1
+        elif tag in ("p", "br", "div", "li", "tr", "h1", "h2", "h3", "h4", "table"):
+            self.out.append("\n")
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "noscript", "svg", "head") and self.skip:
+            self.skip -= 1
+    def handle_data(self, d):
+        if not self.skip:
+            self.out.append(d)
+
+def html_vers_texte(html):
+    p = _Texte(); p.feed(html)
+    return re.sub(r"\n\s*\n+", "\n", re.sub(r"[ \t\u00a0]+", " ", "".join(p.out))).strip()
+
+def hote_public(hote):
+    """Refuse les adresses locales ou privées (sécurité : l'appli ne doit pas atteindre le réseau interne)."""
+    try:
+        return all(ipaddress.ip_address(a[4][0]).is_global for a in socket.getaddrinfo(hote, None))
+    except Exception:
+        return False
+
+def telecharger(url, max_mo=40):
+    """Télécharge un lien http(s). Retourne (nom, octets_du_fichier, type, url_finale). Lève ValueError avec un message clair."""
+    import requests
+    url = url.strip()
+    for _ in range(5):  # redirections suivies à la main, chaque étape revérifiée
+        u = urlparse(url)
+        if u.scheme not in ("http", "https") or not u.hostname:
+            raise ValueError("lien non valide (il doit commencer par http:// ou https://)")
+        if not hote_public(u.hostname):
+            raise ValueError("adresse refusée (réseau local ou privé)")
+        r = requests.get(url, stream=True, timeout=20, allow_redirects=False, headers={"User-Agent": "Mozilla/5.0 (audit-durabilite)"})
+        if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+            url = urljoin(url, r.headers["Location"]); continue
+        break
+    else:
+        raise ValueError("trop de redirections")
+    if r.status_code != 200:
+        raise ValueError(f"le site a répondu {r.status_code}")
+    data, limite = b"", max_mo * 1_000_000
+    for bloc in r.iter_content(65536):
+        data += bloc
+        if len(data) > limite:
+            raise ValueError(f"fichier trop lourd (plus de {max_mo} Mo)")
+    u = urlparse(url)
+    fin = unquote(u.path.rstrip("/").split("/")[-1]) or "page"
+    if data[:5] == b"%PDF-":
+        nom = fin if fin.lower().endswith(".pdf") else fin + ".pdf"
+        return f"{u.hostname} · {nom}", data, "PDF", url
+    try:
+        texte = data.decode("utf-8")
+    except UnicodeDecodeError:
+        texte = data.decode(r.apparent_encoding or "latin-1", "ignore")
+    if "html" in r.headers.get("Content-Type", "").lower() or texte.lstrip()[:1] == "<":
+        texte = html_vers_texte(texte)
+    if len(texte.strip()) < 50:
+        raise ValueError("aucun texte lisible trouvé (page vide, ou PDF scanné / protégé)")
+    return f"{u.hostname} · {fin}", texte.encode("utf-8"), "Texte", url
+
 # ---------- traçabilité : empreintes chaînées ----------
 def lire_registre():
     return json.loads(LEDGER.read_text("utf-8")) if LEDGER.exists() else []
@@ -268,7 +338,7 @@ def afficher_page(i):
     st.markdown(f"**{r['fichier']} — page {r['page']}** · {r['indicateur']} : `{r['valeur']}`")
     st.caption(r.get("contexte", ""))
     if not f or f["kind"] != "PDF" or not str(r["page"]).isdigit():
-        st.info("Aperçu indisponible (fichier texte ou page inconnue).")
+        st.info("Aperçu indisponible (fichier texte ou page inconnue)." + (f" Source : {f['url']}" if f and f.get("url") else ""))
     else:
         try:
             png, trouve = image_page(f["sha"], f["data"], r["page"], r["valeur"])
@@ -372,9 +442,24 @@ def onglet_depot():
         if st.button("Ajouter le texte") and t.strip():
             nom = n.strip() or "Texte collé"
             s.files[nom] = {"data": t.encode("utf-8"), "sha": H(t), "kind": "Texte"}; enregistrer(nom, H(t)); st.rerun()
+    with st.expander("Ajouter par lien (PDF, rapport en ligne, article, communiqué)"):
+        liens = st.text_area("Un lien par ligne", placeholder="https://www.ammc.ma/.../rapport.pdf\nhttps://www.cosumar.co.ma/...", key="liens")
+        if st.button("Télécharger les liens") and liens.strip():
+            msgs = []
+            for lien in [x for x in liens.splitlines() if x.strip()]:
+                try:
+                    nom, data, kind, finale = telecharger(lien)
+                    s.files[nom] = {"data": data, "sha": hashlib.sha256(data).hexdigest(), "kind": kind, "url": finale}
+                    enregistrer(nom, s.files[nom]["sha"]); msgs.append(("ok", f"Ajouté : {nom}"))
+                except Exception as e:
+                    msgs.append(("err", f"{lien.strip()[:80]} : {str(e)[:150]}"))
+            s.msg_url = msgs; st.rerun()
+        for k, m in s.msg_url:
+            (st.success if k == "ok" else st.error)(m)
+        st.caption("Les documents ajoutés par lien sont comparés aux autres comme n’importe quelle source (comparaison entre sources).")
     for nom, f in list(s.files.items()):
         a, b = st.columns([6, 1])
-        a.write(f"📄 **{nom}** · {f['kind']} · {len(f['data']) / 1e6:.1f} Mo")
+        a.write(f"📄 **{nom}** · {f['kind']} · {len(f['data']) / 1e6:.1f} Mo" + (f" · [lien]({f['url']})" if f.get("url") else ""))
         if b.button("Supprimer", key="del" + nom):
             del s.files[nom]; s.records = [r for r in s.records if r["fichier"] != nom]; st.rerun()
     if not s.files and not s.records:
@@ -491,7 +576,7 @@ def onglet_trace():
 def main():
     st.set_page_config(page_title="Audit intelligent de la durabilité", page_icon="🌿", layout="wide")
     s = st.session_state
-    for k, v in dict(files={}, records=[], decisions={}, justifs={}, vu=None, t_extract=None, up_key=0, cache_ia={}, erreurs_ia=[], rejets_ia=0).items():
+    for k, v in dict(files={}, records=[], decisions={}, justifs={}, vu=None, msg_url=[], t_extract=None, up_key=0, cache_ia={}, erreurs_ia=[], rejets_ia=0).items():
         s.setdefault(k, v)
     s.records = [r for r in s.records if not str(r.get("lecture", "")).startswith("Relevé")]  # ancien relevé : supprimé
     with st.sidebar:
