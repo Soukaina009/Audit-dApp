@@ -495,14 +495,37 @@ def comparer(r, df):
     r["trouve"] = [bool(((df.an == str(a)) & (df.num.abs().round(3) == round(abs(float(v)), 3))).any()) for a, v in zip(r.fichier, r.valeur)]
     return r
 
+def _annees(p):
+    return set(re.findall(r"20\d{2}", str(p)))
+
+def _court(nom):
+    return re.sub(r"\.pdf$", "", re.sub(r"^Rapport-?[A-Za-z]*-?", "", str(nom)), flags=re.I) or str(nom)
+
 def comparer_externe(ext, df):
-    """Pour chaque chiffre de la source externe : retrouvé (même indicateur, même valeur) dans les rapports déposés ?"""
+    """Pour chaque chiffre de la source externe : retrouvé (même indicateur, même valeur) dans les rapports déposés ?
+    On compare aussi la période, pour repérer les coïncidences de chiffres qui ne parlent pas de la même chose."""
     rows = []
     for r in ext:
-        m = df[(df.indicateur == r["indicateur"]) & (df.num.abs().round(3) == round(abs(r["num"]), 3))]
+        m = df[(df.indicateur == r["indicateur"]) & (df.num.abs().round(3) == round(abs(r["num"]), 3))] if len(df) else df
+        if not len(m):
+            rows.append({"Indicateur": r["indicateur"], "Valeur (source externe)": r["valeur"], "Période": r["periode"] or "–",
+                         "Résultat": "❌ Absente des rapports", "Où": "–"}); continue
+        ya = _annees(r["periode"])
+        def cat(per):
+            yb = _annees(per)
+            if not ya or not yb:
+                return 1 if (str(per) and str(per) == str(r["periode"])) else 2  # 1 = même période, 2 = non précisée
+            return 1 if ya & yb else 3  # 3 = période différente
+        cats = [cat(x.periode) for x in m.itertuples()]
+        best = 1 if 1 in cats else (2 if 2 in cats else 3)  # meilleur cas : même > non précisée > différente
+        lib = {1: "✅ Retrouvée, même période", 2: "❓ Retrouvée, période non précisée", 3: "⚠️ Retrouvée, période différente"}[best]
+        par = {}
+        for x, c in zip(m.itertuples(), cats):
+            if c == best:
+                par.setdefault(_court(x.fichier), []).append(str(x.page))
+        ou = " ; ".join(f"{f} : p. {', '.join(sorted(set(ps), key=lambda z: (not z.isdigit(), int(z) if z.isdigit() else 0)))}" for f, ps in par.items())
         rows.append({"Indicateur": r["indicateur"], "Valeur (source externe)": r["valeur"], "Période": r["periode"] or "–",
-                     "Page externe": r["page"], "Résultat": "Retrouvée" if len(m) else "Absente des rapports",
-                     "Où": ", ".join(sorted({f"{x.fichier} p. {x.page}" for x in m.itertuples()}))[:200]})
+                     "Résultat": lib, "Où": ou})
     return pd.DataFrame(rows)
 
 def reference():
@@ -538,9 +561,13 @@ def reference():
                     st.warning("Aucun chiffre des 4 indicateurs trouvé dans cette source (essayez un autre lien, ou baissez le seuil de confiance).")
                 else:
                     res = comparer_externe(s.ext["recs"], df_records())
-                    st.metric("Chiffres de la source externe retrouvés dans les rapports", f"{int((res.Résultat == 'Retrouvée').sum())} / {len(res)}")
+                    ok = int(res.Résultat.str.startswith("✅").sum())
+                    c1, c2 = st.columns(2)
+                    c1.metric("Retrouvés avec la même période", f"{ok} / {len(res)}")
+                    c2.metric("Retrouvés (toutes périodes)", f"{int(res.Résultat.str.contains('Retrouvée').sum())} / {len(res)}")
                     st.dataframe(res, width="stretch", hide_index=True)
-                    st.caption("« Absente » ne veut pas dire erreur : la source peut parler d’une autre période, d’un autre périmètre ou arrondir le chiffre. C’est à l’auditeur de trancher.")
+                    st.caption("✅ même chiffre et même période : recoupement probable. ⚠️ ❓ même chiffre mais période différente ou non précisée : coïncidence possible, ouvrir la page source. "
+                               "« Absente » ne veut pas dire erreur (autre période, autre périmètre, arrondi) : c’est à l’auditeur de trancher.")
 
 def onglet_coherence(A):
     s, df = st.session_state, df_utiles()
