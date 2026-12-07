@@ -567,7 +567,8 @@ def reference():
                     c2.metric("Retrouvés (toutes périodes)", f"{int(res.Résultat.str.contains('Retrouvée').sum())} / {len(res)}")
                     st.dataframe(res, width="stretch", hide_index=True)
                     st.caption("✅ **Même chiffre et même période** : confirmation probable.")
-                    st.caption("⚠️ ❓ **Même chiffre, période différente ou non précisée** : coïncidence possible, ouvrir la page source.")
+                    st.caption("⚠️ **Période différente** : même chiffre mais pour une autre année, coïncidence possible.")
+                    st.caption("❓ **Période non précisée** : même chiffre mais une période manque, ouvrir la page source.")
                     st.caption("❌ **Absente** : ne veut pas dire erreur (autre période, autre périmètre, arrondi). C’est à l’auditeur de trancher.")
 
 def onglet_coherence(A):
@@ -632,7 +633,7 @@ def main():
     s.records = [r for r in s.records if not str(r.get("lecture", "")).startswith("Relevé")]  # ancien relevé : supprimé
     with st.sidebar:
         st.header("Réglages")
-        s.manuel = st.number_input("Temps manuel estimé (min)", 1, 2000, 120)
+        s.manuel = st.number_input("Temps manuel estimé (min)", 1, 2000, 240)
         s.mode = MODES[st.radio("Méthode d’extraction", list(MODES))]
         s.cle = st.text_input("Clé API Anthropic", cle_defaut(), type="password")
         s.modele = st.text_input("Modèle", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5"))
