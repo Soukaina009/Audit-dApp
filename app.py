@@ -437,28 +437,11 @@ def onglet_depot():
             s.files[f.name] = {"data": data, "sha": hashlib.sha256(data).hexdigest(), "kind": "PDF" if f.name.lower().endswith(".pdf") else "Texte"}
             enregistrer(f.name, s.files[f.name]["sha"])
         s.up_key += 1; st.rerun()
-    with st.expander("Ajouter une autre source : lien ou texte collé"):
-        t_lien, t_texte = st.tabs(["Par lien (PDF, article, communiqué)", "Texte collé"])
-        with t_lien:
-            liens = st.text_area("Un lien par ligne", placeholder="https://www.ammc.ma/.../rapport.pdf\nhttps://www.cosumar.co.ma/...", key="liens")
-            if st.button("Télécharger les liens") and liens.strip():
-                msgs = []
-                for lien in [x for x in liens.splitlines() if x.strip()]:
-                    try:
-                        nom, data, kind, finale = telecharger(lien)
-                        s.files[nom] = {"data": data, "sha": hashlib.sha256(data).hexdigest(), "kind": kind, "url": finale}
-                        enregistrer(nom, s.files[nom]["sha"]); msgs.append(("ok", f"Ajouté : {nom}"))
-                    except Exception as e:
-                        msgs.append(("err", f"{lien.strip()[:80]} : {str(e)[:150]}"))
-                s.msg_url = msgs; st.rerun()
-            for k, m in s.msg_url:
-                (st.success if k == "ok" else st.error)(m)
-            st.caption("Les documents ajoutés par lien sont comparés aux autres comme n’importe quelle source (comparaison entre sources).")
-        with t_texte:
-            n, t = st.text_input("Nom du document"), st.text_area("Texte")
-            if st.button("Ajouter le texte") and t.strip():
-                nom = n.strip() or "Texte collé"
-                s.files[nom] = {"data": t.encode("utf-8"), "sha": H(t), "kind": "Texte"}; enregistrer(nom, H(t)); st.rerun()
+    with st.expander("Coller un texte (communiqué, article…)"):
+        n, t_ = st.text_input("Nom du document"), st.text_area("Texte")
+        if st.button("Ajouter le texte") and t_.strip():
+            nom = n.strip() or "Texte collé"
+            s.files[nom] = {"data": t_.encode("utf-8"), "sha": H(t_), "kind": "Texte"}; enregistrer(nom, H(t_)); st.rerun()
     for nom, f in list(s.files.items()):
         a, b = st.columns([6, 1])
         a.write(f"📄 **{nom}** · {f['kind']} · {len(f['data']) / 1e6:.1f} Mo" + (f" · [lien]({f['url']})" if f.get("url") else ""))
@@ -512,14 +495,52 @@ def comparer(r, df):
     r["trouve"] = [bool(((df.an == str(a)) & (df.num.abs().round(3) == round(abs(float(v)), 3))).any()) for a, v in zip(r.fichier, r.valeur)]
     return r
 
+def comparer_externe(ext, df):
+    """Pour chaque chiffre de la source externe : retrouvé (même indicateur, même valeur) dans les rapports déposés ?"""
+    rows = []
+    for r in ext:
+        m = df[(df.indicateur == r["indicateur"]) & (df.num.abs().round(3) == round(abs(r["num"]), 3))]
+        rows.append({"Indicateur": r["indicateur"], "Valeur (source externe)": r["valeur"], "Période": r["periode"] or "–",
+                     "Page externe": r["page"], "Résultat": "Retrouvée" if len(m) else "Absente des rapports",
+                     "Où": ", ".join(sorted({f"{x.fichier} p. {x.page}" for x in m.itertuples()}))[:200]})
+    return pd.DataFrame(rows)
+
 def reference():
+    s = st.session_state
     with st.expander("Tester l’extraction : comparer à une référence"):
-        ref = st.file_uploader("Fichier de référence (CSV : fichier, indicateur, valeur)", type=["csv"], key="ref")
-        if ref and st.session_state.records:
-            r = comparer(pd.read_csv(ref), df_records())
-            st.metric("Valeurs de référence retrouvées", f"{int(r.trouve.sum())} / {len(r)}")
-            st.dataframe(r[~r.trouve], width="stretch", hide_index=True)
-            st.caption("Les valeurs manquantes montrent où les règles échouent : c’est là que l’IA ou l’auditeur interviennent.")
+        t_csv, t_lien = st.tabs(["Fichier CSV de référence", "Source externe par lien"])
+        with t_csv:
+            ref = st.file_uploader("Fichier de référence (CSV : fichier, indicateur, valeur)", type=["csv"], key="ref")
+            if ref and s.records:
+                r = comparer(pd.read_csv(ref), df_records())
+                st.metric("Valeurs de référence retrouvées", f"{int(r.trouve.sum())} / {len(r)}")
+                st.dataframe(r[~r.trouve], width="stretch", hide_index=True)
+                st.caption("Les valeurs manquantes montrent où les règles échouent : c’est là que l’IA ou l’auditeur interviennent.")
+        with t_lien:
+            lien = st.text_input("Lien d’un PDF ou d’une page web (rapport, article, communiqué)", key="lien_ref",
+                                 placeholder="https://fr.hespress.com/…  ou  https://www.ammc.ma/…/rapport.pdf")
+            if st.button("Comparer avec les rapports déposés") and lien.strip():
+                try:
+                    with st.spinner("Téléchargement et lecture de la source…"):
+                        nom, data, kind, finale = telecharger(lien)
+                        pages = pages_pdf(hashlib.sha256(data).hexdigest(), data, 1, 0) if kind == "PDF" else [("texte", data.decode("utf-8", "ignore"), [])]
+                        ext = []
+                        for p, txt, tb in pages:
+                            ext += extraire_page(nom, p, txt) + extraire_tableaux(nom, p, tb)
+                    s.ext = dict(nom=nom, url=finale, recs=[x for x in ext if x["confiance"] >= s.seuil])
+                except Exception as e:
+                    s.ext = None; st.error(f"Lien non utilisable : {str(e)[:200]}")
+            if s.ext:
+                st.markdown(f"**Source externe :** [{s.ext['nom']}]({s.ext['url']})")
+                if not s.records:
+                    st.info("Extrayez d’abord les rapports déposés (bouton « Extraire les chiffres »), puis comparez.")
+                elif not s.ext["recs"]:
+                    st.warning("Aucun chiffre des 4 indicateurs trouvé dans cette source (essayez un autre lien, ou baissez le seuil de confiance).")
+                else:
+                    res = comparer_externe(s.ext["recs"], df_records())
+                    st.metric("Chiffres de la source externe retrouvés dans les rapports", f"{int((res.Résultat == 'Retrouvée').sum())} / {len(res)}")
+                    st.dataframe(res, width="stretch", hide_index=True)
+                    st.caption("« Absente » ne veut pas dire erreur : la source peut parler d’une autre période, d’un autre périmètre ou arrondir le chiffre. C’est à l’auditeur de trancher.")
 
 def onglet_coherence(A):
     s, df = st.session_state, df_utiles()
@@ -578,7 +599,7 @@ def onglet_trace():
 def main():
     st.set_page_config(page_title="Audit intelligent de la durabilité", page_icon="🌿", layout="wide")
     s = st.session_state
-    for k, v in dict(files={}, records=[], decisions={}, justifs={}, vu=None, msg_url=[], t_extract=None, up_key=0, cache_ia={}, erreurs_ia=[], rejets_ia=0).items():
+    for k, v in dict(files={}, records=[], decisions={}, justifs={}, vu=None, ext=None, t_extract=None, up_key=0, cache_ia={}, erreurs_ia=[], rejets_ia=0).items():
         s.setdefault(k, v)
     s.records = [r for r in s.records if not str(r.get("lecture", "")).startswith("Relevé")]  # ancien relevé : supprimé
     with st.sidebar:
