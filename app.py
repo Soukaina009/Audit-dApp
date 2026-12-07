@@ -566,8 +566,9 @@ def reference():
                     c1.metric("Retrouvés avec la même période", f"{ok} / {len(res)}")
                     c2.metric("Retrouvés (toutes périodes)", f"{int(res.Résultat.str.contains('Retrouvée').sum())} / {len(res)}")
                     st.dataframe(res, width="stretch", hide_index=True)
-                    st.caption("✅ même chiffre et même période : recoupement probable. ⚠️ ❓ même chiffre mais période différente ou non précisée : coïncidence possible, ouvrir la page source. "
-                               "« Absente » ne veut pas dire erreur (autre période, autre périmètre, arrondi) : c’est à l’auditeur de trancher.")
+                    st.caption("✅ **Même chiffre et même période** : confirmation probable.")
+                    st.caption("⚠️ ❓ **Même chiffre, période différente ou non précisée** : coïncidence possible, ouvrir la page source.")
+                    st.caption("❌ **Absente** : ne veut pas dire erreur (autre période, autre périmètre, arrondi). C’est à l’auditeur de trancher.")
 
 def onglet_coherence(A):
     s, df = st.session_state, df_utiles()
