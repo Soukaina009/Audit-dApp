@@ -631,7 +631,7 @@ def main():
     s.records = [r for r in s.records if not str(r.get("lecture", "")).startswith("Relevé")]  # ancien relevé : supprimé
     with st.sidebar:
         st.header("Réglages")
-        s.manuel = st.number_input("Temps manuel estimé (min)", 1, 2000, 240)
+        s.manuel = st.number_input("Temps manuel estimé (min)", 1, 2000, 120)
         s.mode = MODES[st.radio("Méthode d’extraction", list(MODES))]
         s.cle = st.text_input("Clé API Anthropic", cle_defaut(), type="password")
         s.modele = st.text_input("Modèle", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5"))
