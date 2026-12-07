@@ -437,26 +437,28 @@ def onglet_depot():
             s.files[f.name] = {"data": data, "sha": hashlib.sha256(data).hexdigest(), "kind": "PDF" if f.name.lower().endswith(".pdf") else "Texte"}
             enregistrer(f.name, s.files[f.name]["sha"])
         s.up_key += 1; st.rerun()
-    with st.expander("Coller un texte (communiqué, article…)"):
-        n, t = st.text_input("Nom du document"), st.text_area("Texte")
-        if st.button("Ajouter le texte") and t.strip():
-            nom = n.strip() or "Texte collé"
-            s.files[nom] = {"data": t.encode("utf-8"), "sha": H(t), "kind": "Texte"}; enregistrer(nom, H(t)); st.rerun()
-    with st.expander("Ajouter par lien (PDF, rapport en ligne, article, communiqué)"):
-        liens = st.text_area("Un lien par ligne", placeholder="https://www.ammc.ma/.../rapport.pdf\nhttps://www.cosumar.co.ma/...", key="liens")
-        if st.button("Télécharger les liens") and liens.strip():
-            msgs = []
-            for lien in [x for x in liens.splitlines() if x.strip()]:
-                try:
-                    nom, data, kind, finale = telecharger(lien)
-                    s.files[nom] = {"data": data, "sha": hashlib.sha256(data).hexdigest(), "kind": kind, "url": finale}
-                    enregistrer(nom, s.files[nom]["sha"]); msgs.append(("ok", f"Ajouté : {nom}"))
-                except Exception as e:
-                    msgs.append(("err", f"{lien.strip()[:80]} : {str(e)[:150]}"))
-            s.msg_url = msgs; st.rerun()
-        for k, m in s.msg_url:
-            (st.success if k == "ok" else st.error)(m)
-        st.caption("Les documents ajoutés par lien sont comparés aux autres comme n’importe quelle source (comparaison entre sources).")
+    with st.expander("Ajouter une autre source : lien ou texte collé"):
+        t_lien, t_texte = st.tabs(["Par lien (PDF, article, communiqué)", "Texte collé"])
+        with t_lien:
+            liens = st.text_area("Un lien par ligne", placeholder="https://www.ammc.ma/.../rapport.pdf\nhttps://www.cosumar.co.ma/...", key="liens")
+            if st.button("Télécharger les liens") and liens.strip():
+                msgs = []
+                for lien in [x for x in liens.splitlines() if x.strip()]:
+                    try:
+                        nom, data, kind, finale = telecharger(lien)
+                        s.files[nom] = {"data": data, "sha": hashlib.sha256(data).hexdigest(), "kind": kind, "url": finale}
+                        enregistrer(nom, s.files[nom]["sha"]); msgs.append(("ok", f"Ajouté : {nom}"))
+                    except Exception as e:
+                        msgs.append(("err", f"{lien.strip()[:80]} : {str(e)[:150]}"))
+                s.msg_url = msgs; st.rerun()
+            for k, m in s.msg_url:
+                (st.success if k == "ok" else st.error)(m)
+            st.caption("Les documents ajoutés par lien sont comparés aux autres comme n’importe quelle source (comparaison entre sources).")
+        with t_texte:
+            n, t = st.text_input("Nom du document"), st.text_area("Texte")
+            if st.button("Ajouter le texte") and t.strip():
+                nom = n.strip() or "Texte collé"
+                s.files[nom] = {"data": t.encode("utf-8"), "sha": H(t), "kind": "Texte"}; enregistrer(nom, H(t)); st.rerun()
     for nom, f in list(s.files.items()):
         a, b = st.columns([6, 1])
         a.write(f"📄 **{nom}** · {f['kind']} · {len(f['data']) / 1e6:.1f} Mo" + (f" · [lien]({f['url']})" if f.get("url") else ""))
