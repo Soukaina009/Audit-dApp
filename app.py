@@ -417,19 +417,48 @@ def df_utiles():
     d = df_records()
     return d[d.confiance >= st.session_state.seuil] if len(d) else d
 
+# ---------- présentation ----------
+CSS = """
+<style>
+.block-container {max-width: 1180px; padding-top: 2.6rem; padding-bottom: 5rem;}
+h1, h2, h3, [data-testid="stHeading"] h1, [data-testid="stHeading"] h2, [data-testid="stHeading"] h3 {
+    font-family: Georgia, Cambria, "Times New Roman", serif !important; font-weight: 600 !important; letter-spacing: 0 !important;}
+h1 {font-size: 2.35rem !important; margin-bottom: .1rem;}
+h3 {font-size: 1.35rem !important; margin-top: 1.4rem;}
+button[role="tab"] {padding: .8rem 1.2rem !important; font-size: 1rem !important;}
+[data-testid="stTabs"] [role="tabpanel"] {padding-top: 1.4rem;}
+.stButton > button, .stDownloadButton > button {border-radius: 10px; padding: .45rem 1.1rem;}
+[data-testid="stExpander"] {border-radius: 12px;}
+[data-testid="stVerticalBlockBorderWrapper"] {border-radius: 14px;}
+.sous-titre {opacity: .65; font-size: 1.02rem; margin: 0 0 1.8rem 0;}
+.kpi-lab {font-size: .78rem; letter-spacing: .07em; text-transform: uppercase; opacity: .6; margin: 0;}
+.kpi-val {font-family: Georgia, Cambria, serif; font-size: 2.5rem; line-height: 1.15; margin: .25rem 0 .1rem 0;}
+.kpi-note {font-size: .86rem; opacity: .65; margin: 0;}
+.th {font-size: .76rem; letter-spacing: .07em; text-transform: uppercase; opacity: .55;}
+[data-testid="stSidebar"] h2 {font-size: 1.3rem !important;}
+</style>
+"""
+
 # ---------- interface ----------
 def entete(A):
     s, df = st.session_state, df_utiles()
     rouges = [a for a in A if a[0] == "ko"]
     conf = sum(1 for a in rouges if s.decisions.get(a[1] + a[2]) == "confirmée")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Rapidité", f"{s.t_extract:.1f} s" if s.t_extract is not None else "–", f"contre {s.manuel} min en relecture manuelle (estimation)", delta_color="off")
-    c2.metric("Fiabilité (chiffres rattachés à une page source)", f"{int(100 * df.page.notna().mean())} %" if len(df) else "–", f"{int(df.verifie.sum()) if len(df) else 0}/{len(df)} chiffres vérifiés par l’auditeur", delta_color="off")
-    c3.metric("Ciblage", f"{conf} / {len(rouges)}" if rouges else "–", "alertes rouges confirmées", delta_color="off")
+    nb_ver = int(df.verifie.sum()) if len(df) else 0
+    cartes = [
+        ("Rapidité", f"{s.t_extract:.1f} s" if s.t_extract is not None else "–", f"Relecture manuelle estimée : {s.manuel} min"),
+        ("Fiabilité", f"{int(100 * df.page.notna().mean())} %" if len(df) else "–", f"chiffres rattachés à une page source · {nb_ver} vérifiés sur {len(df)}"),
+        ("Ciblage", f"{conf} / {len(rouges)}" if rouges else "–", "alertes rouges confirmées par l’auditeur"),
+    ]
+    for col, (lab, val, note) in zip(st.columns(3, gap="medium"), cartes):
+        with col.container(border=True):
+            st.markdown(f'<p class="kpi-lab">{lab}</p><p class="kpi-val">{val}</p><p class="kpi-note">{note}</p>', unsafe_allow_html=True)
+    st.write("")
 
 def onglet_depot():
     s = st.session_state
     st.subheader("Déposer les rapports")
+    st.caption("Rapports annuels, communiqués, articles : plus il y a de sources, plus la comparaison est utile.")
     up = st.file_uploader("PDF, TXT ou CSV", type=["pdf", "txt", "csv"], accept_multiple_files=True, key=f"up{s.up_key}")
     if up:
         for f in up:
@@ -448,7 +477,7 @@ def onglet_depot():
         if b.button("Supprimer", key="del" + nom):
             del s.files[nom]; s.records = [r for r in s.records if r["fichier"] != nom]; st.rerun()
     if not s.files and not s.records:
-        st.info("Aucun fichier. Importez ou collez un document pour commencer."); return
+        st.info("Rien à analyser pour l’instant. Déposez un rapport (PDF) ou collez un communiqué pour commencer."); return
     if pdfplumber is None:
         st.error("pdfplumber n’est pas installé : pip install pdfplumber"); return
     c1, c2 = st.columns(2)
@@ -475,7 +504,7 @@ def onglet_depot():
         pg = st.number_input("Page du tableau", 1, npg, 1, key="pg_tab") if npg > 1 else 1
         L = [0.8, 1.2, 1.6, 1.3, 3, 1.2, 1.4, 1.6]
         for col, h in zip(st.columns(L), ["Vérifié", "Indicateur", "Valeur", "Période", "Fichier", "Page", "Lecture", "Confiance"]):
-            col.markdown(f"**{h}**")
+            col.markdown(f'<span class="th">{h}</span>', unsafe_allow_html=True)
         for i in ids[(pg - 1) * par: pg * par]:
             r = s.records[i]
             c = st.columns(L, vertical_alignment="center") if VER >= (1, 36) else st.columns(L)
@@ -626,21 +655,25 @@ def onglet_trace():
         LEDGER.unlink(missing_ok=True); st.rerun()
 
 def main():
-    st.set_page_config(page_title="Audit intelligent de la durabilité", page_icon="🌿", layout="wide")
+    st.set_page_config(page_title="Audit intelligent de la durabilité", page_icon="🌿", layout="wide", initial_sidebar_state="expanded")
     s = st.session_state
     for k, v in dict(files={}, records=[], decisions={}, justifs={}, vu=None, ext=None, t_extract=None, up_key=0, cache_ia={}, erreurs_ia=[], rejets_ia=0).items():
         s.setdefault(k, v)
     s.records = [r for r in s.records if not str(r.get("lecture", "")).startswith("Relevé")]  # ancien relevé : supprimé
     with st.sidebar:
         st.header("Réglages")
-        s.manuel = st.number_input("Temps manuel estimé (min)", 1, 2000, 240)
         s.mode = MODES[st.radio("Méthode d’extraction", list(MODES))]
-        s.cle = st.text_input("Clé API Anthropic", cle_defaut(), type="password")
-        s.modele = st.text_input("Modèle", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5"))
-        s.max_ia = st.slider("Pages envoyées à l’IA (par fichier)", 1, 60, 25)
-        s.seuil = st.slider("Seuil de confiance (chiffres affichés)", 0.0, 0.95, 0.7, 0.05)
+        s.seuil = st.slider("Seuil de confiance", 0.0, 0.95, 0.7, 0.05, help="Les chiffres en dessous de ce seuil ne sont pas affichés.")
+        s.manuel = st.number_input("Durée de relecture manuelle simulée (min)", 1, 2000, 120,
+                                   help="Hypothèse de simulation : temps qu’il faudrait pour relire à la main les mêmes rapports. Sert de comparaison pour la rapidité.")
+        with st.expander("Options IA"):
+            s.cle = st.text_input("Clé API Anthropic", cle_defaut(), type="password")
+            s.modele = st.text_input("Modèle", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5"))
+            s.max_ia = st.slider("Pages envoyées à l’IA (par fichier)", 1, 60, 25)
         st.caption("L’outil prépare et cible l’audit : la décision finale revient à l’auditeur.")
+    st.markdown(CSS, unsafe_allow_html=True)
     st.title("Audit intelligent de la durabilité")
+    st.markdown('<p class="sous-titre">Extraire, comparer, classer, tracer : l’outil prépare le travail, l’auditeur décide.</p>', unsafe_allow_html=True)
     A = alertes(df_utiles())
     entete(A)
     t1, t2, t3, t4 = st.tabs(["1. Dépôt et extraction", "2. Cohérence", "3. Classement et alertes", "4. Traçabilité"])
