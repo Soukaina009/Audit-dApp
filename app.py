@@ -251,6 +251,19 @@ def cibles(pages, n):
             sc.append((k + (3 if tb else 0), i))
     return [pages[i] for _, i in sorted(sorted(sc, reverse=True)[:n], key=lambda x: x[1])]
 
+@st.cache_data(show_spinner=False, max_entries=20)
+def nb_pages(sha, _data):
+    """Nombre de pages d'un PDF (lecture de la structure seulement, très rapide)."""
+    try:
+        import pypdfium2
+        return len(pypdfium2.PdfDocument(_data))
+    except Exception:
+        try:
+            with pdfplumber.open(io.BytesIO(_data)) as pdf:
+                return len(pdf.pages)
+        except Exception:
+            return None
+
 @st.cache_data(show_spinner=False, max_entries=6)
 def pages_pdf(sha, _data, debut, fin):
     with pdfplumber.open(io.BytesIO(_data)) as pdf:
@@ -557,11 +570,19 @@ def onglet_depot():
         if st.button("Ajouter le texte") and t_.strip():
             nom = n.strip() or "Texte collé"
             s.files[nom] = {"data": t_.encode("utf-8"), "sha": H(t_), "kind": "Texte"}; enregistrer(nom, H(t_)); st.rerun()
+    total_pages = 0
     for nom, f in list(s.files.items()):
         a, b = st.columns([6, 1])
-        a.write(f"📄 **{nom}** · {f['kind']} · {len(f['data']) / 1e6:.1f} Mo" + (f" · [lien]({f['url']})" if f.get("url") else ""))
+        npdf = nb_pages(f["sha"], f["data"]) if f["kind"] == "PDF" else None
+        total_pages += npdf or 0
+        nchif = sum(1 for r in s.records if r["fichier"] == nom)
+        det = f" · {npdf} pages" if npdf else ""
+        det += f" · {nchif} chiffre(s) détecté(s)" if nchif else ""
+        a.write(f"📄 **{nom}** · {f['kind']}{det} · {len(f['data']) / 1e6:.1f} Mo" + (f" · [lien]({f['url']})" if f.get("url") else ""))
         if b.button("Supprimer", key="del" + nom):
             del s.files[nom]; s.records = [r for r in s.records if r["fichier"] != nom]; st.rerun()
+    if total_pages:
+        st.caption(f"{len(s.files)} document(s) · {total_pages} pages au total à parcourir.")
     if not s.files and not s.records:
         st.info("Rien à analyser pour l’instant. Déposez un rapport (PDF) ou collez un communiqué pour commencer."); return
     if pdfplumber is None:
