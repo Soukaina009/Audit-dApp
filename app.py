@@ -422,11 +422,12 @@ CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 :root {--fond:#FAF6F3; --carte:#FFFFFF; --trait:#EEDDD8; --texte:#3F322E; --doux:#78645B; --rose:#EDB1AC; --rose-clair:#F8E6E3; --mauve:#8A736B;}
-html, body, [class*="st-"], button, input, textarea {font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;}
+html, body, .stApp, .stApp p, .stApp label, .stApp li, .stApp button, .stApp input, .stApp textarea, .stApp h1, .stApp h2, .stApp h3, .stApp h4, [data-testid="stMarkdownContainer"] {font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;}
+[data-testid="stIconMaterial"], .material-symbols-rounded, .material-symbols-outlined, [class*="material-symbols"] {font-family: 'Material Symbols Rounded', 'Material Symbols Outlined' !important; font-feature-settings: 'liga'; letter-spacing: normal; text-transform: none;}
 .stApp, [data-testid="stAppViewContainer"] {background: var(--fond); color: var(--texte);}
 [data-testid="stHeader"] {background: transparent;}
 [data-testid="stSidebar"] {background: #F3EAE6; border-right: 1px solid var(--trait);}
-.block-container {max-width: 1180px; padding-top: 1.6rem; padding-bottom: 5rem;}
+.block-container {max-width: 1180px; padding-top: 4.2rem !important; padding-bottom: 5rem;}
 h1, h2, h3, h4, [data-testid="stHeading"] h2, [data-testid="stHeading"] h3 {font-family: 'Plus Jakarta Sans', system-ui, sans-serif !important; color: var(--texte); letter-spacing: -0.01em;}
 h3 {font-size: 1.3rem !important; font-weight: 700 !important; margin-top: 1.2rem;}
 p, label, li, [data-testid="stMarkdownContainer"] {color: var(--texte);}
@@ -446,33 +447,36 @@ h1.hero {font-size: 2.9rem; line-height: 1.08; font-weight: 800; margin: 0 0 1re
 .chapeau {font-size: 1.08rem; line-height: 1.55; color: var(--doux); max-width: 760px; margin: 0 0 1.8rem 0;}
 
 /* cartes */
-[data-testid="stVerticalBlockBorderWrapper"] {background: var(--carte); border: 1px solid var(--trait) !important; border-radius: 20px; box-shadow: 0 1px 2px rgba(63,50,46,.04), 0 8px 24px rgba(63,50,46,.04);}
 [data-testid="stExpander"] {border: 1px solid var(--trait); border-radius: 16px; background: var(--carte);}
-.pastille {display: inline-block; border-radius: 999px; padding: .28rem .85rem; font-size: .85rem; font-weight: 700;}
+[data-testid="stVerticalBlockBorderWrapper"] {background: var(--carte); border: 1px solid var(--trait) !important; border-radius: 18px; box-shadow: 0 1px 2px rgba(63,50,46,.04);}
+.pastille {display: inline-block; border-radius: 999px; padding: .28rem .85rem; font-size: .85rem; font-weight: 700; line-height: 1.2;}
 .p-rapidite {background: var(--rose-clair); color: #8C4E49;}
 .p-fiabilite {background: var(--rose); color: #4A2F2B;}
 .p-ciblage {background: var(--mauve); color: #fff;}
-.kpi-tete {display: flex; justify-content: space-between; align-items: center; margin-bottom: .7rem;}
-.outil {font-size: .82rem; color: var(--doux);}
-.kpi-val {font-size: 3rem; font-weight: 800; line-height: 1.05; margin: .2rem 0 .1rem 0;}
-.kpi-val small {font-size: 1rem; font-weight: 600; color: var(--mauve); margin-left: .4rem;}
-.kpi-note {font-size: .92rem; line-height: 1.45; color: var(--doux); margin: .4rem 0 0 0;}
+.kpis {display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin: 0 0 1rem 0;}
+.kpi {background: var(--carte); border: 1px solid var(--trait); border-radius: 20px; padding: 1.2rem 1.4rem 1.3rem 1.4rem; box-shadow: 0 1px 2px rgba(63,50,46,.04), 0 8px 24px rgba(63,50,46,.04); display: flex; flex-direction: column;}
+.kpi-tete {display: flex; justify-content: space-between; align-items: center; gap: .6rem; margin-bottom: .8rem;}
+.outil {font-size: .82rem; color: var(--doux); text-align: right;}
+.kpi-val {font-size: 2.7rem; font-weight: 800; line-height: 1.1; margin: 0 !important; padding: 0;}
+.kpi-unite {font-size: .95rem; font-weight: 600; color: var(--mauve); margin: .1rem 0 0 0 !important; padding: 0; min-height: 1.4em;}
+.kpi-note {font-size: .9rem; line-height: 1.45; color: var(--doux); margin: .7rem 0 0 0 !important; padding: 0;}
 
 /* les 4 étapes */
-.etapes {display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin: 1.2rem 0 1.6rem 0;}
-.etape {background: var(--carte); border: 1px solid var(--trait); border-radius: 18px; padding: 1rem 1.1rem; box-shadow: 0 1px 2px rgba(63,50,46,.04);}
+.etapes {display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin: 0 0 1.6rem 0;}
+.etape {background: var(--carte); border: 1px solid var(--trait); border-radius: 18px; padding: 1rem 1.1rem; box-shadow: 0 1px 2px rgba(63,50,46,.04); display: flex; flex-direction: column;}
 .etape.faite {border-color: #E3B9B4;}
-.etape h4 {margin: 0 0 .25rem 0; font-size: 1.05rem; font-weight: 800; display: flex; align-items: center; gap: .5rem;}
-.coche {display: inline-flex; width: 20px; height: 20px; border-radius: 50%; background: var(--rose); color: #4A2F2B; font-size: .72rem; align-items: center; justify-content: center;}
-.etape .outil {min-height: 2.4em; display: block;}
-.etape .bas {display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed var(--trait); margin-top: .7rem; padding-top: .7rem; font-size: .84rem;}
-.etape .bas b {font-weight: 800;}
-.mini {border-radius: 999px; padding: .15rem .65rem; font-size: .76rem; font-weight: 700;}
+.etape-titre {display: flex; align-items: center; gap: .55rem; font-size: 1.05rem; font-weight: 800; margin: 0 !important; padding: 0;}
+.coche {display: inline-flex; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--rose); color: #4A2F2B; font-size: .72rem; align-items: center; justify-content: center;}
+.etape-outil {font-size: .84rem; color: var(--doux); margin: .3rem 0 0 0 !important; padding: 0; line-height: 1.4;}
+.etape .bas {display: flex; justify-content: space-between; align-items: center; gap: .5rem; border-top: 1px dashed var(--trait); margin-top: auto; padding-top: .7rem; font-size: .84rem;}
+.etape .bas b {font-weight: 800; text-align: right;}
+.etape-corps {flex: 1; padding-bottom: .8rem;}
+.mini {border-radius: 999px; padding: .15rem .65rem; font-size: .76rem; font-weight: 700; white-space: nowrap;}
 
 /* onglets en pastilles */
-[data-testid="stTabs"] [data-baseweb="tab-list"] {gap: .4rem; border-bottom: 0; background: transparent;}
-[data-testid="stTabs"] [data-baseweb="tab-highlight"], [data-testid="stTabs"] [data-baseweb="tab-border"] {display: none;}
-button[role="tab"] {border-radius: 999px !important; padding: .55rem 1.15rem !important; background: transparent; border: 1px solid transparent !important; font-weight: 600 !important; color: var(--doux) !important;}
+[data-baseweb="tab-list"] {gap: .4rem !important; background: transparent !important;}
+[data-baseweb="tab-highlight"], [data-baseweb="tab-border"] {display: none !important; height: 0 !important; background: transparent !important;}
+button[role="tab"] {border-radius: 999px !important; padding: .55rem 1.15rem !important; background: transparent !important; border: 1px solid transparent !important; font-weight: 600 !important; color: var(--doux) !important; height: auto !important;}
 button[role="tab"][aria-selected="true"] {background: var(--rose-clair) !important; border-color: var(--trait) !important; color: var(--texte) !important; font-weight: 800 !important;}
 [data-testid="stTabs"] [role="tabpanel"] {padding-top: 1.3rem;}
 
@@ -510,17 +514,17 @@ def entete(A):
     conf = sum(1 for a in rouges if s.decisions.get(a[1] + a[2]) == "confirmée")
     nb_ver = int(df.verifie.sum()) if len(df) else 0
     cartes = [
-        ("p-rapidite", "Rapidité", "pdfplumber", f"{s.t_extract:.1f}" if s.t_extract is not None else "–", "secondes" if s.t_extract is not None else "",
+        ("p-rapidite", "Rapidité", "pdfplumber", f"{s.t_extract:.1f} s" if s.t_extract is not None else "–", "pour extraire les chiffres" if s.t_extract is not None else "pas encore d’extraction",
          f"Contre {s.manuel} min de relecture manuelle (durée simulée)."),
-        ("p-fiabilite", "Fiabilité", "page source + empreintes", f"{int(100 * df.page.notna().mean())} %" if len(df) else "–", "rattachés à une page",
+        ("p-fiabilite", "Fiabilité", "page source + empreintes", f"{int(100 * df.page.notna().mean())} %" if len(df) else "–", "des chiffres reliés à leur page",
          f"{nb_ver} chiffre(s) vérifié(s) par l’auditeur sur {len(df)}."),
-        ("p-ciblage", "Ciblage", "alertes classées", f"{conf} / {len(rouges)}" if rouges else "–", "alertes rouges confirmées",
+        ("p-ciblage", "Ciblage", "alertes classées", f"{conf} / {len(rouges)}" if rouges else "–", "alertes rouges confirmées" if rouges else "pas d’alerte rouge",
          "Les alertes rouges, puis orange, sont à ouvrir en premier."),
     ]
-    for col, (cls, lab, outil, val, unite, note) in zip(st.columns(3, gap="medium"), cartes):
-        with col.container(border=True):
-            st.markdown(f'<div class="kpi-tete"><span class="pastille {cls}">{lab}</span><span class="outil">{outil}</span></div>'
-                        f'<p class="kpi-val">{val}<small>{unite}</small></p><p class="kpi-note">{note}</p>', unsafe_allow_html=True)
+    h = "".join(f'<div class="kpi"><div class="kpi-tete"><span class="pastille {cls}">{lab}</span><span class="outil">{outil}</span></div>'
+                f'<p class="kpi-val">{val}</p><p class="kpi-unite">{unite}</p><p class="kpi-note">{note}</p></div>'
+                for cls, lab, outil, val, unite, note in cartes)
+    st.markdown(f'<div class="kpis">{h}</div>', unsafe_allow_html=True)
 
 def etapes(A):
     s, df = st.session_state, df_utiles()
@@ -529,11 +533,11 @@ def etapes(A):
     cases = [
         ("1. Extraire", "pdfplumber · règles (IA en option)", "rapidité", "p-rapidite", f"{len(df)} chiffres", bool(s.records)),
         ("2. Comparer", "Python (pandas) · sources et années", "fiabilité", "p-fiabilite", f"{len(A)} contrôles", bool(s.records)),
-        ("3. Classer", "Statuts vert, orange, rouge", "ciblage", "p-ciblage", f"{len(rouges)} alerte(s) rouge(s)", bool(s.records)),
+        ("3. Classer", "Statuts vert, orange, rouge", "ciblage", "p-ciblage", f"{len(rouges)} rouge(s)", bool(s.records)),
         ("4. Tracer", "Empreintes SHA-256 chaînées", "fiabilité", "p-fiabilite", f"{len(reg)} fichier(s)", bool(reg)),
     ]
-    h = "".join(f'<div class="etape{" faite" if ok else ""}"><h4>{n}{"<span class=coche>✓</span>" if ok else ""}</h4>'
-                f'<span class="outil">{o}</span><div class="bas"><span class="mini {c}">{ob.capitalize()}</span><b>{m}</b></div></div>'
+    h = "".join(f'<div class="etape{" faite" if ok else ""}"><div class="etape-corps"><p class="etape-titre">{n}{"<span class=coche>✓</span>" if ok else ""}</p>'
+                f'<p class="etape-outil">{o}</p></div><div class="bas"><span class="mini {c}">{ob.capitalize()}</span><b>{m}</b></div></div>'
                 for n, o, ob, c, m, ok in cases)
     st.markdown(f'<div class="etapes">{h}</div>', unsafe_allow_html=True)
 
