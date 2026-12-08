@@ -243,7 +243,7 @@ def extraire_tableaux(nom, p, tables):
     return out
 
 def cibles(pages, n):
-    """Pages à envoyer à l'IA : celles qui contiennent les expressions des 4 indicateurs (les plus riches d'abord)."""
+    """Pages à envoyer à l'IA : celles qui contiennent les expressions des indicateurs (les plus riches d'abord)."""
     sc = []
     for i, (p, txt, tb) in enumerate(pages):
         k = sum(len(re.findall(kw, txt, re.I)) for kw in CIBLE.values())
@@ -417,27 +417,91 @@ def df_utiles():
     d = df_records()
     return d[d.confiance >= st.session_state.seuil] if len(d) else d
 
-# ---------- présentation ----------
+# ---------- présentation (palette claire de la maquette ; aucune fonction modifiée) ----------
 CSS = """
 <style>
-.block-container {max-width: 1180px; padding-top: 2.6rem; padding-bottom: 5rem;}
-h1, h2, h3, [data-testid="stHeading"] h1, [data-testid="stHeading"] h2, [data-testid="stHeading"] h3 {
-    font-family: Georgia, Cambria, "Times New Roman", serif !important; font-weight: 600 !important; letter-spacing: 0 !important;}
-h1 {font-size: 2.35rem !important; margin-bottom: .1rem;}
-h3 {font-size: 1.35rem !important; margin-top: 1.4rem;}
-button[role="tab"] {padding: .8rem 1.2rem !important; font-size: 1rem !important;}
-[data-testid="stTabs"] [role="tabpanel"] {padding-top: 1.4rem;}
-.stButton > button, .stDownloadButton > button {border-radius: 10px; padding: .45rem 1.1rem;}
-[data-testid="stExpander"] {border-radius: 12px;}
-[data-testid="stVerticalBlockBorderWrapper"] {border-radius: 14px;}
-.sous-titre {opacity: .65; font-size: 1.02rem; margin: 0 0 1.8rem 0;}
-.kpi-lab {font-size: .78rem; letter-spacing: .07em; text-transform: uppercase; opacity: .6; margin: 0;}
-.kpi-val {font-family: Georgia, Cambria, serif; font-size: 2.5rem; line-height: 1.15; margin: .25rem 0 .1rem 0;}
-.kpi-note {font-size: .86rem; opacity: .65; margin: 0;}
-.th {font-size: .76rem; letter-spacing: .07em; text-transform: uppercase; opacity: .55;}
-[data-testid="stSidebar"] h2 {font-size: 1.3rem !important;}
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+:root {--fond:#FAF6F3; --carte:#FFFFFF; --trait:#EEDDD8; --texte:#3F322E; --doux:#78645B; --rose:#EDB1AC; --rose-clair:#F8E6E3; --mauve:#8A736B;}
+html, body, [class*="st-"], button, input, textarea {font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;}
+.stApp, [data-testid="stAppViewContainer"] {background: var(--fond); color: var(--texte);}
+[data-testid="stHeader"] {background: transparent;}
+[data-testid="stSidebar"] {background: #F3EAE6; border-right: 1px solid var(--trait);}
+.block-container {max-width: 1180px; padding-top: 1.6rem; padding-bottom: 5rem;}
+h1, h2, h3, h4, [data-testid="stHeading"] h2, [data-testid="stHeading"] h3 {font-family: 'Plus Jakarta Sans', system-ui, sans-serif !important; color: var(--texte); letter-spacing: -0.01em;}
+h3 {font-size: 1.3rem !important; font-weight: 700 !important; margin-top: 1.2rem;}
+p, label, li, [data-testid="stMarkdownContainer"] {color: var(--texte);}
+[data-testid="stCaptionContainer"], .stCaption {color: var(--doux) !important;}
+
+/* bandeau du haut */
+.haut {display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.6rem;}
+.marque {display: flex; align-items: center; gap: .8rem;}
+.logo {display: flex; align-items: flex-end; gap: 4px; height: 34px;}
+.logo i {display: block; width: 11px; border-radius: 6px; background: var(--rose);}
+.logo i:nth-child(1) {height: 26px; background: #F3D3CF;} .logo i:nth-child(2) {height: 34px;} .logo i:nth-child(3) {height: 17px; background: var(--mauve);}
+.marque b {display: block; font-size: 1.05rem; font-weight: 800; line-height: 1.15;}
+.marque span {font-size: .85rem; color: var(--doux);}
+.badge-haut {background: var(--rose-clair); color: var(--mauve); border: 1px solid var(--trait); border-radius: 999px; padding: .38rem .9rem; font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;}
+.sur-titre {font-size: .76rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--doux); margin: 0 0 .5rem 0;}
+h1.hero {font-size: 2.9rem; line-height: 1.08; font-weight: 800; margin: 0 0 1rem 0; max-width: 760px; padding: 0;}
+.chapeau {font-size: 1.08rem; line-height: 1.55; color: var(--doux); max-width: 760px; margin: 0 0 1.8rem 0;}
+
+/* cartes */
+[data-testid="stVerticalBlockBorderWrapper"] {background: var(--carte); border: 1px solid var(--trait) !important; border-radius: 20px; box-shadow: 0 1px 2px rgba(63,50,46,.04), 0 8px 24px rgba(63,50,46,.04);}
+[data-testid="stExpander"] {border: 1px solid var(--trait); border-radius: 16px; background: var(--carte);}
+.pastille {display: inline-block; border-radius: 999px; padding: .28rem .85rem; font-size: .85rem; font-weight: 700;}
+.p-rapidite {background: var(--rose-clair); color: #8C4E49;}
+.p-fiabilite {background: var(--rose); color: #4A2F2B;}
+.p-ciblage {background: var(--mauve); color: #fff;}
+.kpi-tete {display: flex; justify-content: space-between; align-items: center; margin-bottom: .7rem;}
+.outil {font-size: .82rem; color: var(--doux);}
+.kpi-val {font-size: 3rem; font-weight: 800; line-height: 1.05; margin: .2rem 0 .1rem 0;}
+.kpi-val small {font-size: 1rem; font-weight: 600; color: var(--mauve); margin-left: .4rem;}
+.kpi-note {font-size: .92rem; line-height: 1.45; color: var(--doux); margin: .4rem 0 0 0;}
+
+/* les 4 étapes */
+.etapes {display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin: 1.2rem 0 1.6rem 0;}
+.etape {background: var(--carte); border: 1px solid var(--trait); border-radius: 18px; padding: 1rem 1.1rem; box-shadow: 0 1px 2px rgba(63,50,46,.04);}
+.etape.faite {border-color: #E3B9B4;}
+.etape h4 {margin: 0 0 .25rem 0; font-size: 1.05rem; font-weight: 800; display: flex; align-items: center; gap: .5rem;}
+.coche {display: inline-flex; width: 20px; height: 20px; border-radius: 50%; background: var(--rose); color: #4A2F2B; font-size: .72rem; align-items: center; justify-content: center;}
+.etape .outil {min-height: 2.4em; display: block;}
+.etape .bas {display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed var(--trait); margin-top: .7rem; padding-top: .7rem; font-size: .84rem;}
+.etape .bas b {font-weight: 800;}
+.mini {border-radius: 999px; padding: .15rem .65rem; font-size: .76rem; font-weight: 700;}
+
+/* onglets en pastilles */
+[data-testid="stTabs"] [data-baseweb="tab-list"] {gap: .4rem; border-bottom: 0; background: transparent;}
+[data-testid="stTabs"] [data-baseweb="tab-highlight"], [data-testid="stTabs"] [data-baseweb="tab-border"] {display: none;}
+button[role="tab"] {border-radius: 999px !important; padding: .55rem 1.15rem !important; background: transparent; border: 1px solid transparent !important; font-weight: 600 !important; color: var(--doux) !important;}
+button[role="tab"][aria-selected="true"] {background: var(--rose-clair) !important; border-color: var(--trait) !important; color: var(--texte) !important; font-weight: 800 !important;}
+[data-testid="stTabs"] [role="tabpanel"] {padding-top: 1.3rem;}
+
+/* boutons et champs */
+.stButton > button, .stDownloadButton > button {border-radius: 12px; padding: .5rem 1.2rem; font-weight: 700; border: 1px solid var(--trait); background: var(--carte); color: var(--texte);}
+.stButton > button:hover, .stDownloadButton > button:hover {border-color: var(--rose); color: var(--texte);}
+button[kind="primary"], .stButton > button[kind="primary"] {background: var(--rose) !important; color: #3F322E !important; border: 0 !important;}
+button[kind="tertiary"] {border: 0 !important; background: transparent !important; color: #B5473F !important; text-decoration: underline;}
+input, textarea, [data-baseweb="select"] > div, [data-baseweb="input"] {background-color: #fff !important; color: var(--texte) !important;}
+[data-testid="stFileUploaderDropzone"] {background: var(--rose-clair); border: 1px dashed #E3B9B4; border-radius: 16px;}
+
+/* statuts et alertes */
+.pill {display: inline-block; border-radius: 999px; padding: .22rem .8rem; font-size: .82rem; font-weight: 800;}
+.pill-ok {background: #E2EFE5; color: #3E7A55;} .pill-warn {background: #FBEBCF; color: #92620F;}
+.pill-ko {background: #F9DAD6; color: #B5473F;} .pill-na {background: #ECE7E4; color: #6B605B;}
+.rang {display: inline-flex; width: 28px; height: 28px; border-radius: 9px; background: var(--rose); color: #4A2F2B; font-weight: 800; align-items: center; justify-content: center; margin-right: .6rem; font-size: .9rem;}
+.alerte-ind {font-weight: 700; color: var(--doux); margin-left: .5rem;}
+.th {font-size: .74rem; letter-spacing: .08em; text-transform: uppercase; font-weight: 800; color: var(--doux);}
+[data-testid="stSidebar"] h2 {font-size: 1.2rem !important; font-weight: 800 !important;}
+@media (max-width: 900px) {.etapes {grid-template-columns: repeat(2, 1fr);} h1.hero {font-size: 2.1rem;}}
 </style>
 """
+
+def bandeau():
+    st.markdown(CSS + """
+<div class="haut"><div class="marque"><div class="logo"><i></i><i></i><i></i></div>
+<div><b>Audit intelligent</b><span>Durabilité</span></div></div>
+<span class="badge-haut">Aide à l’audit</span></div>
+""", unsafe_allow_html=True)
 
 # ---------- interface ----------
 def entete(A):
@@ -446,14 +510,32 @@ def entete(A):
     conf = sum(1 for a in rouges if s.decisions.get(a[1] + a[2]) == "confirmée")
     nb_ver = int(df.verifie.sum()) if len(df) else 0
     cartes = [
-        ("Rapidité", f"{s.t_extract:.1f} s" if s.t_extract is not None else "–", f"Relecture manuelle estimée : {s.manuel} min"),
-        ("Fiabilité", f"{int(100 * df.page.notna().mean())} %" if len(df) else "–", f"chiffres rattachés à une page source · {nb_ver} vérifiés sur {len(df)}"),
-        ("Ciblage", f"{conf} / {len(rouges)}" if rouges else "–", "alertes rouges confirmées par l’auditeur"),
+        ("p-rapidite", "Rapidité", "pdfplumber", f"{s.t_extract:.1f}" if s.t_extract is not None else "–", "secondes" if s.t_extract is not None else "",
+         f"Contre {s.manuel} min de relecture manuelle (durée simulée)."),
+        ("p-fiabilite", "Fiabilité", "page source + empreintes", f"{int(100 * df.page.notna().mean())} %" if len(df) else "–", "rattachés à une page",
+         f"{nb_ver} chiffre(s) vérifié(s) par l’auditeur sur {len(df)}."),
+        ("p-ciblage", "Ciblage", "alertes classées", f"{conf} / {len(rouges)}" if rouges else "–", "alertes rouges confirmées",
+         "Les alertes rouges, puis orange, sont à ouvrir en premier."),
     ]
-    for col, (lab, val, note) in zip(st.columns(3, gap="medium"), cartes):
+    for col, (cls, lab, outil, val, unite, note) in zip(st.columns(3, gap="medium"), cartes):
         with col.container(border=True):
-            st.markdown(f'<p class="kpi-lab">{lab}</p><p class="kpi-val">{val}</p><p class="kpi-note">{note}</p>', unsafe_allow_html=True)
-    st.write("")
+            st.markdown(f'<div class="kpi-tete"><span class="pastille {cls}">{lab}</span><span class="outil">{outil}</span></div>'
+                        f'<p class="kpi-val">{val}<small>{unite}</small></p><p class="kpi-note">{note}</p>', unsafe_allow_html=True)
+
+def etapes(A):
+    s, df = st.session_state, df_utiles()
+    rouges = [a for a in A if a[0] == "ko"]
+    reg = lire_registre()
+    cases = [
+        ("1. Extraire", "pdfplumber · règles (IA en option)", "rapidité", "p-rapidite", f"{len(df)} chiffres", bool(s.records)),
+        ("2. Comparer", "Python (pandas) · sources et années", "fiabilité", "p-fiabilite", f"{len(A)} contrôles", bool(s.records)),
+        ("3. Classer", "Statuts vert, orange, rouge", "ciblage", "p-ciblage", f"{len(rouges)} alerte(s) rouge(s)", bool(s.records)),
+        ("4. Tracer", "Empreintes SHA-256 chaînées", "fiabilité", "p-fiabilite", f"{len(reg)} fichier(s)", bool(reg)),
+    ]
+    h = "".join(f'<div class="etape{" faite" if ok else ""}"><h4>{n}{"<span class=coche>✓</span>" if ok else ""}</h4>'
+                f'<span class="outil">{o}</span><div class="bas"><span class="mini {c}">{ob.capitalize()}</span><b>{m}</b></div></div>'
+                for n, o, ob, c, m, ok in cases)
+    st.markdown(f'<div class="etapes">{h}</div>', unsafe_allow_html=True)
 
 def onglet_depot():
     s = st.session_state
@@ -570,7 +652,7 @@ def reference():
                 st.caption("Les valeurs manquantes montrent où les règles échouent : c’est là que l’IA ou l’auditeur interviennent.")
         with t_lien:
             lien = st.text_input("Lien d’un PDF ou d’une page web (rapport, article, communiqué)", key="lien_ref",
-                                 placeholder="https://fr.hespress.com/…  ou  https://www.ammc.ma/…/rapport.pdf")
+                                 placeholder="https://exemple.com/rapport.pdf  ou  lien d’un article")
             if st.button("Comparer avec les rapports déposés") and lien.strip():
                 try:
                     with st.spinner("Téléchargement et lecture de la source…"):
@@ -587,7 +669,7 @@ def reference():
                 if not s.records:
                     st.info("Extrayez d’abord les rapports déposés (bouton « Extraire les chiffres »), puis comparez.")
                 elif not s.ext["recs"]:
-                    st.warning("Aucun chiffre des 4 indicateurs trouvé dans cette source (essayez un autre lien, ou baissez le seuil de confiance).")
+                    st.warning("Aucun chiffre des indicateurs suivis trouvé dans cette source (essayez un autre lien, ou baissez le seuil de confiance).")
                 else:
                     res = comparer_externe(s.ext["recs"], df_records())
                     ok = int(res.Résultat.str.startswith("✅").sum())
@@ -622,7 +704,7 @@ def onglet_alertes(A):
     for i, (sta, ind, t, w) in enumerate(A):
         k = ind + t
         with st.container(border=True):
-            st.markdown(f"{ST[sta][0]} **{ST[sta][1]}** · {ind}")
+            st.markdown(f'<span class="rang">{i + 1}</span><span class="pill pill-{sta}">{ST[sta][1]}</span><span class="alerte-ind">{ind}</span>', unsafe_allow_html=True)
             st.markdown(f"**{t}**"); st.caption(w)
             if sta != "ok":
                 c = st.columns([1, 1.2, 1, 3])
@@ -671,11 +753,10 @@ def main():
             s.modele = st.text_input("Modèle", os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5"))
             s.max_ia = st.slider("Pages envoyées à l’IA (par fichier)", 1, 60, 25)
         st.caption("L’outil prépare et cible l’audit : la décision finale revient à l’auditeur.")
-    st.markdown(CSS, unsafe_allow_html=True)
-    st.title("Audit intelligent de la durabilité")
-    st.markdown('<p class="sous-titre">Extraire, comparer, classer, tracer : l’outil prépare le travail, l’auditeur décide.</p>', unsafe_allow_html=True)
+    bandeau()
     A = alertes(df_utiles())
     entete(A)
+    etapes(A)
     t1, t2, t3, t4 = st.tabs(["1. Dépôt et extraction", "2. Cohérence", "3. Classement et alertes", "4. Traçabilité"])
     with t1: onglet_depot()
     with t2: onglet_coherence(A)
